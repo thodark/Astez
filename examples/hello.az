@@ -1,15 +1,15 @@
-// Astez Scripting Style Demo — khối {}, không dấu ';', siêu gọn & linh hoạt
+// Astez Scripting Style Demo — curly braces {}, no semicolons, compact & expressive
 
 fn greet(name, times = 1) {
     for i in 0..times {
-        print("Xin chào $name! (#$(i + 1))")
+        print("Hello $name! (#$(i + 1))")
     }
 }
 
-// Hàm biểu thức 1 dòng không cần {} hay return
+// Single-expression function (no braces or explicit return needed)
 fn square(x) = x * x
 
-users := ["An", "Bình", "Chi", "Dũng"]
+users := ["Al", "Alice", "Bob", "Charlie"]
 
 users
     |> filter(u -> u.len > 2)

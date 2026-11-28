@@ -251,7 +251,7 @@ fn cmd_new(name: &str) -> ExitCode {
         pkg_name
     );
     let main_az = format!(
-        "// {} — Astez project\n\nfn greet(who: str) -> str = \"Xin chào $who từ {}!\"\n\nprint(greet(\"Astez\"))\n",
+        "// {} — Astez project\n\nfn greet(who: str) -> str = \"Hello $who from {}!\"\n\nprint(greet(\"Astez\"))\n",
         pkg_name, pkg_name
     );
     let test_az = "\

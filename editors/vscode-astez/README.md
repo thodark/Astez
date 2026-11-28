@@ -1,20 +1,44 @@
-# Astez (`.az`) VS Code Extension
+# Astez (`.az`) Editor Extension for VS Code & Antigravity IDE
 
-Syntax highlighting, bracket matching, comment toggling, and file icon (`AZ`) for **Astez (`.az`)** files.
+Syntax highlighting, custom `.az` file icons, bracket matching, formatting, and one-click `vyloz` commands (**Run**, **Test**, **Build Release**, **Format**) for the **Astez (`.az`)** programming language.
 
-## Cài nhanh vào VS Code (Local)
+## Installation
 
-```powershell
-# Copy thư mục extension vào thư mục extensions của VS Code
-Copy-Item -Recurse -Force ".\editors\vscode-astez" "$env:USERPROFILE\.vscode\extensions\astez-lang-0.1.0"
+### Option 1: Install from Pre-Built `.vsix` (Recommended)
+
+**Antigravity IDE:**
+```bash
+antigravity-ide --install-extension editors/astez-lang-0.1.0.vsix --force
 ```
 
-Sau đó mở lại VS Code (hoặc `Ctrl+Shift+P` → **Developer: Reload Window**) là toàn bộ file `.az` sẽ có màu cú pháp chuẩn và icon `AZ`!
+**VS Code:**
+```bash
+code --install-extension editors/astez-lang-0.1.0.vsix --force
+```
 
-## Chạy Astez Language Server (LSP)
+Then reload the window (`Ctrl+Shift+P` → **Developer: Reload Window**).
 
-Astez tích hợp sẵn Language Server JSON-RPC qua stdio:
+### Option 2: Local Copy
 
-```powershell
+Copy `editors/vscode-astez` into your editor's extensions directory:
+- **Antigravity IDE:** `~/.antigravity-ide/extensions/astez.astez-lang-0.1.0`
+- **VS Code:** `~/.vscode/extensions/astez.astez-lang-0.1.0`
+
+## Features & Commands
+
+- **Syntax Highlighting:** Full TextMate grammar for `.az` (`:=`, `fn`, `type`, `on`, `enum`, `match`, `with arena`, `$var`/`$(expr)` interpolation, `|>`, `??`, stdlib modules).
+- **Custom File Icons:** Crisp Astez icon in File Explorer and Editor Tabs.
+- **Editor Commands (`Ctrl+Shift+P`):**
+  - `Astez: Run Current File (vyloz run)` (also available as the `▶` button in the editor toolbar)
+  - `Astez: Run Tests (vyloz test)`
+  - `Astez: Build Native Release Binary (vyloz build --release)`
+  - `Astez: Format File (vyloz fmt)` + Document Formatter integration
+- **Settings:** Configure `astez.executablePath` if `vyloz` is not on your `PATH`.
+
+## Language Server (`vyloz lsp`)
+
+Astez ships with a zero-dependency JSON-RPC Language Server over stdio providing real-time diagnostics, autocomplete (including module member completions), go-to-definition, symbol hover, formatting, and rename:
+
+```bash
 vyloz lsp
 ```

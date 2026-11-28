@@ -24,7 +24,7 @@ server := spawn(() -> {
         "status": 200,
         "content_type": "application/json",
         "body": json.stringify(#{
-            "greeting": "Xin chào từ Astez HTTP server!",
+            "greeting": "Hello from Astez HTTP server!",
             "method": req["method"],
             "path": req["path"]
         })

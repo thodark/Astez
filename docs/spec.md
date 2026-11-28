@@ -1,111 +1,176 @@
-# Đặc Tả Ngôn Ngữ Lập Trình Astez — v0.1 (Compact Brace Syntax)
+# Astez (`.az`) Language Specification
 
-Tài liệu này định nghĩa đặc tả từ vựng (Lexical) và cú pháp (Syntactic) chính thức của **Astez (`.az`)** — kết hợp **khối lệnh `{}` rõ ràng**, **không dấu chấm phẩy `;`**, **khai báo ngắn `:=`**, **hàm biểu thức `=`** và **lambda `u -> ...`**.
+This document defines the lexical, syntactic, semantic, and toolchain specification of **Astez (`.az`)** — a compact curly-brace, semicolon-free programming language designed to combine scripting-level readability with systems-level native performance.
 
 ---
 
-## 1. Quy tắc Từ vựng (Lexical Structure)
+## 1. Lexical Structure
 
-### 1.1 Mã hóa & Comment
-- File nguồn có đuôi `.az`, mã hóa UTF-8.
-- Comment dòng: `// ...`
-- Comment khối (hỗ trợ lồng nhau): `/* ... */`
+### 1.1 Encoding & Comments
+- Source files use the `.az` extension and UTF-8 encoding.
+- Line comments: `// ...`
+- Block comments (nestable): `/* ... /* ... */ ... */`
 
-### 1.2 Không bắt buộc dấu chấm phẩy (`;`)
-- Ký tự xuống dòng (`NEWLINE`) tự động kết thúc câu lệnh ở cấp ngoài và bên trong khối `{ ... }`.
-- Xuống dòng được bỏ qua tự động bên trong `(...)`, `[...]`, và trước các toán tử nối tiếp như `|>`, `.`, `?.`.
-- Dấu `;` vẫn được phép dùng khi muốn gộp nhiều lệnh ngắn trên cùng một dòng (`a := 1; b := 2`).
+### 1.2 Newline-Terminated Statements (Optional Semicolons)
+- Statements are terminated automatically by newlines at top level and inside `{ ... }` blocks.
+- Newlines are automatically ignored inside `(...)` and `[...]` (except inside nested `{ ... }` blocks such as multi-line lambdas inside `spawn(() -> { ... })`), and before continuation operators (`|>`, `.`, `?.`).
+- Semicolons (`;`) remain valid for combining multiple short statements on a single line (`a := 1; b := 2`).
 
-### 1.3 Từ khóa (Keywords)
+### 1.3 Keywords
 ```text
 fn       mut      type     enum     trait    on       for
-if       elif     else     while    in       match    return
-break    continue import   from     as       pub      with
-extern   unsafe   and      or       not      true     false
-nil      self     weak     move
+if       elif     else     while    loop     in       match
+return   break    continue import   from     as       pub
+with     extern   unsafe   and      or       not      true
+false    nil      self     weak     move
 ```
 
-### 1.4 Literals & Nội suy chuỗi (`$`)
-- **Số nguyên (`Int`):** `42`, `1_000_000`, `0xff_00`, `0b1010_0101`, `0o755`.
-- **Số thực (`Float`):** `3.14`, `1e-5`, `2.5e+10` (phân biệt rõ với khoảng `0..10`).
-- **Chuỗi & Nội suy `$`:**
-  - Biến trực tiếp: `"Xin chào $name"`
-  - Biểu thức bất kỳ: `"Tổng = $(a + b)"`
-  - Dấu `$` đứng trước số hoặc khoảng trắng (`"$100"`) được giữ nguyên như ký tự thường; dùng `\$` để escape.
-- **Ký tự (`Char`):** `'a'`, `'\n'`.
-- **Map literal:** `{"a": 1, "b": 2}` hoặc `#{}` (map rỗng không nhầm với block rỗng `{}`).
+### 1.4 Literals & String Interpolation (`$`)
+- **Integers:** `42`, `1_000_000`, `0xff_00`, `0b1010_0101`, `0o755`.
+- **Floats:** `3.14`, `1e-5`, `2.5e+10` (cleanly disambiguated from range literals like `0..10`).
+- **String Interpolation:**
+  - Identifier interpolation: `"Hello $name"`
+  - Arbitrary expression interpolation: `"Sum = $(a + b)"`
+  - A `$` followed by digits or whitespace (`"$100"`) stays literal; escape with `\$`.
+- **Characters:** `'a'`, `'\n'`.
+- **Maps:** `#{}` (empty map, avoiding ambiguity with `{}` blocks) or `#{"a": 1, "b": 2}`.
 
 ---
 
-## 2. Độ ưu tiên Toán tử (Thấp đến Cao)
+## 2. Operator Precedence (Lowest to Highest)
 
-| Mức | Toán tử | Tính kết hợp | Mô tả |
+| Precedence | Operators | Associativity | Description |
 | :-: | :--- | :--- | :--- |
-| 1 | `\|>` | Trái | Pipe (`users \|> filter(...)`) |
-| 2 | `??` | Phải | Optional coalescing |
-| 3 | `or` | Trái | Logic OR |
-| 4 | `and` | Trái | Logic AND |
-| 5 | `==` `!=` `<` `<=` `>` `>=` | Trái | So sánh |
-| 6 | `..` `..=` | Không kết hợp | Khoảng nửa mở / đóng |
-| 7 | `\|` | Trái | Bitwise OR |
-| 8 | `^` | Trái | Bitwise XOR |
-| 9 | `&` | Trái | Bitwise AND |
-| 10 | `<<` `>>` | Trái | Dịch bit |
-| 11 | `+` `-` | Trái | Cộng, trừ |
-| 12 | `*` `/` `//` `%` | Trái | Nhân, chia, chia nguyên, chia dư |
-| 13 | `**` | Phải | Lũy thừa |
-| 14 | `-` `not` `~` | Tiền tố | Một ngôi |
-| 15 | `f(...)` `.x` `?.x` `[i]` `!` | Hậu tố | Gọi hàm, trường, optional chain, chỉ mục, lan truyền lỗi (`Result`) |
+| 1 | `\|>` | Left | Pipe (injects LHS as first argument of RHS call) |
+| 2 | `??` | Right | Optional coalescing (fallback when LHS is `nil`) |
+| 3 | `or` | Left | Logical OR |
+| 4 | `and` | Left | Logical AND |
+| 5 | `==` `!=` `<` `<=` `>` `>=` | Left | Comparison |
+| 6 | `..` `..=` | Non-associative | Exclusive / inclusive ranges |
+| 7 | `\|` | Left | Bitwise OR |
+| 8 | `^` | Left | Bitwise XOR |
+| 9 | `&` | Left | Bitwise AND |
+| 10 | `<<` `>>` | Left | Bit shifts |
+| 11 | `+` `-` | Left | Addition, subtraction |
+| 12 | `*` `/` `//` `%` | Left | Multiplication, division, integer division, modulo |
+| 13 | `**` | Right | Exponentiation |
+| 14 | `-` `not` `~` | Prefix | Unary negation, logical NOT, bitwise NOT |
+| 15 | `f(...)` `.x` `?.x` `[i]` `!` | Postfix | Call, member access, optional chain, index, `Result` unwrap/try |
 
 ---
 
-## 3. Các cấu trúc đặc trưng siêu gọn của Astez
+## 3. Core Language Constructs
 
-- **Khai báo biến:**
-  - `x := 10` (bất biến mặc định)
-  - `mut count := 0` (thay đổi được)
-  - `port: u16 := 8080` (kiểu tĩnh tùy chọn)
-  - `(a, b) := pair` (destructuring)
-- **Hàm 1 dòng & Khối biểu thức:**
-  - `fn square(x) = x * x`
-  - Biểu thức cuối cùng trong `{ ... }` là giá trị trả về ngầm định (không cần lặp `return`).
-- **Lambda cực gọn:**
-  - 1 tham số: `u -> u.len > 2`
-  - Nhiều tham số: `(a, b) -> a + b` hoặc `(a, b) -> { ... }`
-- **Kiểu dữ liệu & Method (`type` / `on`):**
-  - 1 dòng: `type Point { x: f64, y: f64 }`
-  - Nhiều dòng:
-    ```text
-    type Vec3 {
-        x: f64
-        y: f64
-        z: f64 = 0.0
+### 3.1 Bindings & Gradual Types
+```astez
+x := 10                  // immutable by default
+mut count := 0           // mutable binding
+port: u16 := 8080        // optional static type annotation
+(a, b) := (1, 2)         // tuple destructuring
+```
+Supported type syntax includes primitives (`i8`..`i64`, `u8`..`u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `str`, `char`, `void`, `any`), generics (`Vec<T>`, `ptr<u8>`), slices (`[u8]`), optionals (`T?`), results (`T ! E`), tuples (`(A, B)`), and function types (`fn(i64) -> i64`).
+
+### 3.2 Functions & Lambdas
+```astez
+// Single-expression function
+fn square(x: i64) -> i64 = x * x
+
+// Block function with implicit last-expression return
+fn clamp(x: i64, lo: i64, hi: i64) -> i64 {
+    if x < lo { return lo }
+    if x > hi { return hi }
+    x
+}
+
+// Lambdas (`->` for lambdas, `=>` exclusively for match arms)
+evens := [1, 2, 3, 4] |> filter(n -> n % 2 == 0)
+sum := reduce([1, 2, 3], 0, (acc, n) -> acc + n)
+```
+
+### 3.3 Types, Methods (`type` / `on`), Enums & `match`
+```astez
+pub type Vec3 {
+    x: f64
+    y: f64
+    z: f64 = 0.0
+}
+
+on Vec3 {
+    pub fn dot(self, other: Vec3) -> f64 =
+        self.x * other.x + self.y * other.y + self.z * other.z
+
+    // Mutating methods require explicit `mut self` (checked at compile time: E0312)
+    pub fn scale(mut self, factor: f64) {
+        self.x *= factor
+        self.y *= factor
+        self.z *= factor
     }
-    on Vec3 {
-        fn dot(self, other: Vec3) -> f64 =
-            self.x * other.x + self.y * other.y + self.z * other.z
+}
+
+enum Shape {
+    Circle(f64)
+    Rect(f64, f64)
+}
+
+fn area(s: Shape) -> f64 {
+    match s {
+        Shape.Circle(r) => 3.14159 * r * r
+        Shape.Rect(w, h) => w * h
     }
-    ```
-- **Gradual Types:** `i64`, `f64`, `str`, `Vec<T>`, `[u8]`, `T?`, `Config ! IoError`, `fn(i64) -> i64`.
+}
+```
+
+### 3.4 Error Handling (`Ok` / `Err` + Postfix `!`)
+```astez
+fn safe_div(a: i64, b: i64) -> i64 ! str {
+    if b == 0 { return Err("division by zero") }
+    Ok(a / b)
+}
+
+fn compute(x: i64, y: i64) -> i64 ! str {
+    q := safe_div(x, y)!   // unwraps Ok or early-returns Err
+    Ok(q + 10)
+}
+```
 
 ---
 
-## 4. Hệ thống Module, Bộ nhớ & Thư viện chuẩn
+## 4. Modules, Memory Management & Concurrency
 
-### 4.1 Module đa file (`import` / `from ... import`)
-- `import math_ops` hoặc `import math_ops as m` — tải `./math_ops.az` (hoặc `./math_ops/mod.az`).
-- `from vec_ops import Vec2` hoặc `from math_ops import cube as c`.
-- Từ khóa `pub` đánh dấu ký hiệu được export; truy cập ký hiệu riêng tư báo lỗi `E0151`, import vòng tròn báo lỗi `E0152`.
-- Liên kết tự động ở tầng AST nên dùng được đồng nhất cho **Type Checker, Register VM, và Native AOT**.
+### 4.1 Multi-File Modules (`import` / `from ... import`)
+- `import math_ops` or `import math_ops as m` resolves `./math_ops.az` (or `./math_ops/mod.az`) relative to the importing file.
+- `from vec_ops import Vec2` or `from math_ops import cube as c` imports specific symbols directly.
+- Marking declarations with `pub` enables explicit module encapsulation; importing non-`pub` items triggers `E0151`. Circular imports are rejected with `E0152`.
+- Modules are linked at the AST level, so multi-file projects work identically across `vyloz check`, `vyloz run`, `vyloz test`, and `vyloz build --release`.
 
-### 4.2 Quản lý bộ nhớ lai (Arena O(1) + Cycle-Safe GC)
-- `with arena as a { ... }`: cấp phát bump-pointer tất định, giải phóng O(1) khi ra khỏi block; ngăn thoát con trỏ ra ngoài phạm vi ở lúc biên dịch (`E0311`).
-- Đối tượng động ngoài arena được thu gom tự động bởi **Mark-Sweep GC chống vòng tham chiếu** (hoặc gọi chủ động qua `gc()`).
+### 4.2 Hybrid Memory Management (O(1) Arena + Cycle-Safe GC)
+- **Deterministic Arenas (`with arena as a { ... }`):** Objects allocated via `a.alloc(Type, ...)` live in a linear bump-pointer arena and are freed in O(1) when exiting the block. Returning or assigning arena values outside the block is rejected statically (`E0311`).
+- **Cycle-Safe Mark-Sweep GC:** Dynamic heap objects outside arenas are automatically collected by a cycle-safe mark-sweep garbage collector (also invocable manually via `gc() -> i64`).
 
-### 4.3 Thư viện chuẩn tích hợp
+### 4.3 Structured Concurrency (`spawn` / `chan`)
+- `spawn(() -> { ... })` runs a closure on a real OS thread with isolated state (no data races, no colored `async`/`await` functions).
+- `chan()` creates a thread-safe message channel with `.send(v)`, `.recv()`, and `.close()`; tasks resolve via `.join()`.
+- Supported on both the Register VM and Native AOT (`Win32` / `POSIX` threads).
+
+### 4.4 C Foreign Function Interface
+```astez
+extern "C" fn puts(msg: ptr<u8>) -> i32
+```
+Zero-overhead direct C ABI calls in Native AOT builds.
+
+---
+
+## 5. Standard Library Reference
+
+- **Built-ins:** `print`, `input`, `len`, `str`, `int`, `float`, `parse_int`, `typeof`, `assert`, `range`, `Ok`, `Err`, `spawn`, `chan`, `gc`, `heap_stats`
+- **Functional:** `filter`, `map`, `each`, `reduce`
+- **Methods:**
+  - `str`: `.len`, `.upper()`, `.lower()`, `.trim()`, `.split(sep)`, `.contains(sub)`, `.replace(old, new)`, `.starts_with(pre)`, `.ends_with(suf)`
+  - `list`: `.len`, `.push(v)`, `.pop()`, `.join(sep)`, `.reverse()`, `.contains(v)`, `.slice(start, end)`
+  - `map`: `.len`, `.keys()`, `.values()`, `.has(k)`, `.remove(k)`
 - **`json`:** `json.parse(text) -> any ! str`, `json.stringify(val) -> str`
 - **`http`:** `http.get(url) -> Map ! str`, `http.serve(addr, handler)`, `http.serve_once(addr, handler)`
-- **`os`:** `os.args()`, `os.env(key)`, `os.cwd()`, `os.platform()`, `os.exec(cmd, args?)`
+- **`os`:** `os.args()`, `os.env(key)`, `os.cwd() -> str ! str`, `os.platform()`, `os.exec(cmd, args?) -> Map ! str`
 - **`fs`:** `fs.read`, `fs.write`, `fs.exists`, `fs.list_dir`, `fs.mkdir`, `fs.remove`
-- **Đa luồng:** `spawn(() -> { ... })`, `chan()`, `.send()`, `.recv()`, `.join()` (chạy được trên cả VM lẫn Native AOT Win32/POSIX).
-
+- **`math`:** `sqrt`, `abs`, `pow`, `sin`, `cos`, `floor`, `ceil`, `min`, `max`, `PI`
+- **`time`:** `time.now_ms()`, `time.sleep(ms)`
