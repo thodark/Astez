@@ -1,0 +1,48 @@
+// Astez Phase 3 Demo — Real Result `!` Error Propagation + Deterministic `with arena` Reclamation
+
+type Config {
+    host: str = "127.0.0.1"
+    port: i64 = 8080
+}
+
+type Packet {
+    seq: i64
+    bytes: i64
+}
+
+fn load_port(raw: str) -> i64 ! str {
+    p := parse_int(raw) ?? -1
+    if p <= 0 {
+        return Err("invalid port: '$raw'")
+    }
+    Ok(p)
+}
+
+fn build_config(raw_port: str) -> Config ! str {
+    port := load_port(raw_port)!
+    Ok(Config(port: port))
+}
+
+// 1. Test Result `!` propagation (both Ok and Err paths)
+for input in ["9000", "abc"] {
+    match build_config(input) {
+        Ok(cfg) => print("Loaded config: $cfg")
+        Err(msg) => print("Config error: $msg")
+    }
+}
+
+// 2. Test deterministic O(1) bulk memory reclamation with `with arena`
+(live_before, reclaimed_before) := heap_stats()
+print("Before arena -> live: $live_before, reclaimed: $reclaimed_before")
+
+with arena as a {
+    mut total_bytes := 0
+    for i in 0..1000 {
+        pkt := a.alloc(Packet, i, 64)
+        total_bytes += pkt.bytes
+    }
+    print("Inside arena -> allocated: $(a.count) packets, total_bytes: $total_bytes")
+}
+
+(live_after, reclaimed_after) := heap_stats()
+print("After arena  -> live: $live_after, reclaimed: $reclaimed_after (0 GC pauses!)")

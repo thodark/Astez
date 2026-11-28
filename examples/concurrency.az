@@ -1,0 +1,40 @@
+// Astez Phase 5 Structured Concurrency Demo — Real Multi-Core OS Threads (Zero `async`/`await`, Zero Data Races!)
+
+fn fib(n) {
+    if n <= 1 {
+        return n
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+ch := chan()
+
+t0 := time.ms()
+
+// Spawn 3 concurrent worker tasks running on separate OS threads
+w1 := spawn(() -> {
+    r := fib(24)
+    ch.send("worker-1 finished fib(24) = $r")
+    r
+})
+
+w2 := spawn(() -> {
+    r := fib(24)
+    ch.send("worker-2 finished fib(24) = $r")
+    r
+})
+
+w3 := spawn(() -> {
+    r := fib(24)
+    ch.send("worker-3 finished fib(24) = $r")
+    r
+})
+
+// Receive completion messages over the thread-safe channel as workers finish
+for _ in 0..3 {
+    print(ch.recv())
+}
+
+sum := w1.join() + w2.join() + w3.join()
+elapsed := time.ms() - t0
+print("All 3 parallel tasks joined! sum = $sum (wall time: $(elapsed)ms)")

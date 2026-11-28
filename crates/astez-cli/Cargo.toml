@@ -1,0 +1,23 @@
+[package]
+name = "astez-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vyloz"
+path = "src/main.rs"
+
+[dependencies]
+astez-diagnostics = { path = "../astez-diagnostics" }
+astez-ast = { path = "../astez-ast" }
+astez-lexer = { path = "../astez-lexer" }
+astez-parser = { path = "../astez-parser" }
+astez-types = { path = "../astez-types" }
+astez-bytecode = { path = "../astez-bytecode" }
+astez-vm = { path = "../astez-vm" }
+astez-codegen = { path = "../astez-codegen" }
+astez-lsp = { path = "../astez-lsp" }
+
+[lints]
+workspace = true

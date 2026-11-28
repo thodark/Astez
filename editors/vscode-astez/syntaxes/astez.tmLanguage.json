@@ -1,0 +1,161 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Astez",
+  "scopeName": "source.astez",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#chars" },
+    { "include": "#numbers" },
+    { "include": "#keywords" },
+    { "include": "#types" },
+    { "include": "#functions" },
+    { "include": "#operators" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.astez",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.astez",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [
+            { "include": "#comments" }
+          ]
+        }
+      ]
+    },
+    "strings": {
+      "name": "string.quoted.double.astez",
+      "begin": "\"",
+      "end": "\"",
+      "patterns": [
+        {
+          "name": "constant.character.escape.astez",
+          "match": "\\\\[nrt0\\\\\"'$]"
+        },
+        {
+          "name": "meta.interpolation.astez",
+          "begin": "\\$\\(",
+          "beginCaptures": { "0": { "name": "punctuation.section.interpolation.begin.astez" } },
+          "end": "\\)",
+          "endCaptures": { "0": { "name": "punctuation.section.interpolation.end.astez" } },
+          "patterns": [
+            { "include": "$self" }
+          ]
+        },
+        {
+          "name": "variable.other.interpolation.astez",
+          "match": "\\$[A-Za-z_][A-Za-z0-9_]*"
+        }
+      ]
+    },
+    "chars": {
+      "name": "string.quoted.single.astez",
+      "match": "'([^'\\\\]|\\\\.)'"
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.astez",
+          "match": "\\b0[xX][0-9a-fA-F_]+\\b"
+        },
+        {
+          "name": "constant.numeric.binary.astez",
+          "match": "\\b0[bB][01_]+\\b"
+        },
+        {
+          "name": "constant.numeric.octal.astez",
+          "match": "\\b0[oO][0-7_]+\\b"
+        },
+        {
+          "name": "constant.numeric.float.astez",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*([eE][+-]?[0-9_]+)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.astez",
+          "match": "\\b[0-9][0-9_]*\\b"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.astez",
+          "match": "\\b(if|elif|else|while|loop|for|in|match|return|break|continue|with|as|import|from)\\b"
+        },
+        {
+          "name": "keyword.declaration.astez",
+          "match": "\\b(fn|mut|type|enum|trait|on|pub|extern|unsafe|weak|move)\\b"
+        },
+        {
+          "name": "keyword.operator.logical.astez",
+          "match": "\\b(and|or|not)\\b"
+        },
+        {
+          "name": "constant.language.astez",
+          "match": "\\b(true|false|nil)\\b"
+        },
+        {
+          "name": "variable.language.self.astez",
+          "match": "\\b(self|arena)\\b"
+        },
+        {
+          "name": "support.function.builtin.astez",
+          "match": "\\b(print|input|len|str|int|parse_int|float|typeof|assert|range|filter|map|each|reduce|Ok|Err|spawn|chan|gc|heap_stats)\\b"
+        },
+        {
+          "name": "support.class.builtin.astez",
+          "match": "\\b(json|http|os|fs|math|time)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.primitive.astez",
+          "match": "\\b(i8|i16|i32|i64|u8|u16|u32|u64|isize|usize|f32|f64|bool|str|char|void|any|ptr)\\b"
+        },
+        {
+          "name": "entity.name.type.astez",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "functions": {
+      "patterns": [
+        {
+          "match": "\\b(fn)\\s+([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.declaration.astez" },
+            "2": { "name": "entity.name.function.astez" }
+          }
+        },
+        {
+          "name": "entity.name.function.call.astez",
+          "match": "\\b([A-Za-z_][A-Za-z0-9_]*)\\s*(?=\\()"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.assignment.astez",
+          "match": "(:=|\\+=|-=|\\*=|/=|%=|=)"
+        },
+        {
+          "name": "keyword.operator.arrow.astez",
+          "match": "(\\|>|->|=>|\\?\\?|\\?\\.|\\.\\.=|\\.\\.)"
+        },
+        {
+          "name": "keyword.operator.arithmetic.astez",
+          "match": "(\\*\\*|==|!=|<=|>=|<<|>>|[+\\-*/%&|^~!<>?])"
+        }
+      ]
+    }
+  }
+}

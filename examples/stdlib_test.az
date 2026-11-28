@@ -1,0 +1,64 @@
+// Astez Built-in Test Runner Suite — run with: az test examples/stdlib_test.az
+
+type Vec2 {
+    x: f64
+    y: f64 = 0.0
+}
+
+on Vec2 {
+    fn mag_sq(self) -> f64 = self.x * self.x + self.y * self.y
+
+    fn scale(mut self, f: f64) {
+        self.x *= f
+        self.y *= f
+    }
+}
+
+fn safe_div(a: i64, b: i64) -> i64 ! str {
+    if b == 0 {
+        return Err("divide by zero")
+    }
+    Ok(a / b)
+}
+
+fn test_math_and_pipes() {
+    res := [1, 2, 3, 4, 5]
+        |> filter(x -> x % 2 == 1)
+        |> map(x -> x * x)
+        |> reduce(0, (a, b) -> a + b)
+    assert(res == 35, "1 + 9 + 25 must equal 35")
+}
+
+fn test_vec2_defaults_and_mut_self() {
+    v := Vec2(3.0, 4.0)
+    assert(v.mag_sq() == 25.0, "3^2 + 4^2 = 25")
+    v.scale(2.0)
+    assert(v.mag_sq() == 100.0, "scaled mag_sq = 100")
+    v_def := Vec2(5.0)
+    assert(v_def.y == 0.0, "default y should be 0.0")
+}
+
+fn test_result_propagation() {
+    fn compute(x, y) {
+        q := safe_div(x, y)!
+        Ok(q * 2)
+    }
+    match compute(10, 2) {
+        Ok(v) => assert(v == 10, "expected 10")
+        Err(_) => assert(false, "should not fail")
+    }
+    match compute(10, 0) {
+        Ok(_) => assert(false, "should have failed")
+        Err(msg) => assert(msg == "divide by zero", "expected error msg")
+    }
+}
+
+fn test_spawn_and_channel() {
+    ch := chan()
+    t := spawn(() -> {
+        ch.send("ping")
+        99
+    })
+    assert(ch.recv() == "ping", "channel message mismatch")
+    assert(t.join() == 99, "task return mismatch")
+}

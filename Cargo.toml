@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/astez-diagnostics",
+    "crates/astez-ast",
+    "crates/astez-lexer",
+    "crates/astez-parser",
+    "crates/astez-types",
+    "crates/astez-bytecode",
+    "crates/astez-vm",
+    "crates/astez-codegen",
+    "crates/astez-lsp",
+    "crates/astez-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+authors = ["Astez Contributors"]
+license = "MIT"
+description = "The Astez (.az) programming language toolchain"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"

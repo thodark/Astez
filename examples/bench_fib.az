@@ -1,0 +1,14 @@
+// Astez Register VM Benchmark — Recursive Fibonacci
+
+fn fib(n) {
+    if n <= 1 {
+        return n
+    }
+    fib(n - 1) + fib(n - 2)
+}
+
+t0 := time.ms()
+result := fib(30)
+elapsed := time.ms() - t0
+
+print("fib(30) = $result (took $(elapsed)ms on Astez Register VM)")

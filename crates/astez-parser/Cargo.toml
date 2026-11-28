@@ -1,0 +1,13 @@
+[package]
+name = "astez-parser"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+astez-diagnostics = { path = "../astez-diagnostics" }
+astez-ast = { path = "../astez-ast" }
+astez-lexer = { path = "../astez-lexer" }
+
+[lints]
+workspace = true

@@ -1,0 +1,20 @@
+# AGENTS.md — Astez (`.az`) Language Guide for AI Assistants
+
+When editing or creating `.az` files in this repository, follow the **Astez** language specification below and ALWAYS verify your changes with `vyloz check` / `vyloz run` / `vyloz test`.
+
+- **CLI binary:** `vyloz` (`vyloz run`, `vyloz build --release`, `vyloz test`, `vyloz check`, `vyloz fmt`, `vyloz ai-prompt`)
+- **Syntax essentials:**
+  - Curly braces `{}` blocks, **no semicolons** (newline-terminated).
+  - Bindings: `x := 10` (immutable), `mut x := 0` (mutable), optional static types `x: i64 := 10`.
+  - Functions: `fn add(a: i64, b: i64) -> i64 = a + b` or `fn f(x) { ... }` (implicit last-expr return).
+  - Lambdas: `u -> u.len > 2`, `(a, b) -> { ... }` (`=>` is only for `match` arms).
+  - Types & Methods: `type Vec3 { x: f64, y: f64 }` and `on Vec3 { fn dot(self, o: Vec3) -> f64 = ... }`; mutating methods MUST take `mut self`.
+  - Enums & Match: `enum Shape { Circle(f64), Rect(f64, f64) }` + `match s { Shape.Circle(r) => ... }`.
+  - Maps: `#{}` (empty map) or `#{"k": v}` (to avoid ambiguity with `{}` blocks).
+  - Strings: `"Hello $name, sum=$(a + b)"` (bind indexed map lookups to a temp variable before interpolating).
+  - Errors & Optionals: `Ok(v)` / `Err(e)`, postfix `!` unwraps `Ok` or early-returns `Err`; `??` coalesces `nil`.
+  - Logic: `and`, `or`, `not` (not `&&`/`||`/`!`).
+  - Modules: `import foo as f`, `from bar import Baz`, `pub` exports.
+  - Memory & Concurrency: `with arena as a { ... }` (O(1) deterministic arena), `gc()` (cycle-safe mark-sweep), `spawn(() -> { ... })`, `chan()` (`.send`, `.recv`, `.join`).
+  - Stdlib: `json` (`parse`, `stringify`), `http` (`get`, `serve`, `serve_once`), `os` (`args`, `env`, `cwd`, `platform`, `exec`), `fs` (`read`, `write`, `exists`, `list_dir`, `mkdir`, `remove`), `math`, `time`.
+- Run `vyloz ai-prompt` for the full reference sheet.

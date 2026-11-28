@@ -1,0 +1,57 @@
+// Production Stdlib + Cycle-Safe GC Showcase: JSON + HTTP Server/Client + OS + GC
+print("=== Astez Production Stdlib & GC Showcase ===")
+print("Platform: $(os.platform())")
+
+// 1. JSON round-trip
+payload := #{
+    "language": "Astez",
+    "cli": "vyloz",
+    "features": ["VM", "Native AOT", "Arena", "Cycle-Safe GC", "HTTP", "JSON"]
+}
+encoded := json.stringify(payload)
+print("JSON encoded: $encoded")
+
+decoded := json.parse(encoded)!
+cli_name := decoded["cli"]
+feat_count := decoded["features"].len
+print("Decoded CLI: $cli_name (features: $feat_count)")
+
+// 2. Real multi-threaded HTTP/1.1 Server + Client (pure std, 0 external deps)
+ready := chan()
+server := spawn(() -> {
+    ready.send("ready")
+    http.serve_once("127.0.0.1:18925", req -> #{
+        "status": 200,
+        "content_type": "application/json",
+        "body": json.stringify(#{
+            "greeting": "Xin chào từ Astez HTTP server!",
+            "method": req["method"],
+            "path": req["path"]
+        })
+    })!
+})
+
+ready.recv()
+time.sleep(30)
+resp := http.get("http://127.0.0.1:18925/api/hello")!
+server.join()
+
+api_data := json.parse(resp["body"])!
+status := resp["status"]
+greeting := api_data["greeting"]
+req_method := api_data["method"]
+req_path := api_data["path"]
+print("HTTP $status: $greeting [$req_method $req_path]")
+
+// 3. Cycle-safe Mark-Sweep GC outside `with arena`
+fn create_cycle() {
+    a := #{ "id": 1 }
+    b := #{ "id": 2, "next": a }
+    a["next"] = b
+}
+
+for i in 0..300 {
+    create_cycle()
+}
+freed := gc()
+print("Cycle-safe GC reclaimed $freed cyclic object(s)!")

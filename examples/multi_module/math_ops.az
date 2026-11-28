@@ -1,0 +1,10 @@
+// Multi-file math helper module
+pub fn square(x: i64) -> i64 = x * x
+
+pub fn sum_squares(n: i64) -> i64 {
+    mut acc: i64 := 0
+    for i in 1..(n + 1) {
+        acc += square(i)
+    }
+    acc
+}

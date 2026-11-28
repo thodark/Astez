@@ -1,0 +1,111 @@
+use std::fs;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use astez_diagnostics::SourceMap;
+use astez_parser::load_project;
+
+static SEQ: AtomicUsize = AtomicUsize::new(0);
+
+fn temp_project_dir(label: &str) -> PathBuf {
+    let id = SEQ.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "astez_mod_test_{}_{}_{}",
+        label,
+        std::process::id(),
+        id
+    ));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).expect("create temp dir");
+    dir
+}
+
+#[test]
+fn loads_multi_file_imports_and_aliases() {
+    let dir = temp_project_dir("ok");
+    fs::write(
+        dir.join("math_ops.az"),
+        r#"
+pub fn square(x: i64) -> i64 = x * x
+pub fn cube(x: i64) -> i64 = x * x * x
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.az"),
+        r#"
+import math_ops as m
+from math_ops import cube as c
+
+a := m.square(5)
+b := c(3)
+print(a + b)
+"#,
+    )
+    .unwrap();
+
+    let mut sm = SourceMap::new();
+    let loaded = load_project(&dir.join("main.az"), &mut sm);
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(
+        loaded.diagnostics.is_empty(),
+        "unexpected diagnostics: {:?}",
+        loaded.diagnostics
+    );
+    assert_eq!(loaded.loaded_files.len(), 2);
+}
+
+#[test]
+fn rejects_private_symbol_import() {
+    let dir = temp_project_dir("priv");
+    fs::write(
+        dir.join("secret.az"),
+        r#"
+pub fn visible() -> i64 = 1
+fn hidden() -> i64 = 2
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("main.az"),
+        r#"
+from secret import hidden
+print(hidden())
+"#,
+    )
+    .unwrap();
+
+    let mut sm = SourceMap::new();
+    let loaded = load_project(&dir.join("main.az"), &mut sm);
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(
+        loaded
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0151")),
+        "expected E0151 private symbol error, got: {:?}",
+        loaded.diagnostics
+    );
+}
+
+#[test]
+fn detects_circular_imports() {
+    let dir = temp_project_dir("cycle");
+    fs::write(dir.join("a.az"), "import b\npub fn fa() -> i64 = 1\n").unwrap();
+    fs::write(dir.join("b.az"), "import a\npub fn fb() -> i64 = 2\n").unwrap();
+
+    let mut sm = SourceMap::new();
+    let loaded = load_project(&dir.join("a.az"), &mut sm);
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(
+        loaded
+            .diagnostics
+            .iter()
+            .any(|d| d.code.as_deref() == Some("E0152")),
+        "expected E0152 circular import error, got: {:?}",
+        loaded.diagnostics
+    );
+}

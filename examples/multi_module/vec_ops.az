@@ -1,0 +1,15 @@
+// Multi-file geometry module with unboxed value struct + methods
+pub type Vec2 {
+    x: f64
+    y: f64
+}
+
+on Vec2 {
+    pub fn dot(self, other: Vec2) -> f64 =
+        self.x * other.x + self.y * other.y
+
+    pub fn scale(mut self, factor: f64) {
+        self.x *= factor
+        self.y *= factor
+    }
+}

@@ -1,0 +1,11 @@
+[package]
+name = "astez-ast"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+astez-diagnostics = { path = "../astez-diagnostics" }
+
+[lints]
+workspace = true

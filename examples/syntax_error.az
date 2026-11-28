@@ -1,0 +1,10 @@
+// Intentional syntax errors to demonstrate diagnostics & recovery
+
+fn add(a, b)
+    return a + b
+
+still_parsed := 10 + 20
+
+fn broken_type(x: ) {
+    return x
+}

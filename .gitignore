@@ -1,0 +1,8 @@
+/target
+/.cargo/config.toml
+**/*.rs.bk
+*.azc
+*.o
+*.exe
+.DS_Store
+Thumbs.db

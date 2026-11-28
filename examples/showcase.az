@@ -1,0 +1,62 @@
+// Astez Full Feature Showcase — runs end-to-end on the Astez Register VM!
+
+type Vec3 {
+    x: f64
+    y: f64
+    z: f64
+}
+
+on Vec3 {
+    fn dot(self, other: Vec3) -> f64 =
+        self.x * other.x + self.y * other.y + self.z * other.z
+
+    fn length(self) -> f64 =
+        math.sqrt(self.dot(self))
+
+    fn scale(mut self, f: f64) {
+        self.x *= f
+        self.y *= f
+        self.z *= f
+    }
+}
+
+enum TaskResult {
+    Done(i64)
+    Failed(str)
+}
+
+// Closures with mutable captured state
+fn make_id_gen(start) {
+    mut cur := start
+    () -> {
+        cur += 1
+        cur
+    }
+}
+
+next_id := make_id_gen(100)
+print("IDs: $(next_id()), $(next_id()), $(next_id())")
+
+// Struct + methods
+v1 := Vec3(3.0, 4.0, 0.0)
+print("v1 = $v1, |v1| = $(v1.length())")
+v1.scale(2.0)
+print("scaled v1 = $v1, |v1| = $(v1.length())")
+
+// Pipelines + lambdas + reduce
+total := [1, 2, 3, 4, 5, 6]
+    |> filter(x -> x % 2 == 0)
+    |> map(x -> x * x)
+    |> reduce(0, (acc, x) -> acc + x)
+print("sum of even squares = $total")
+
+// Enum + pattern matching with guards
+outcomes := [TaskResult.Done(42), TaskResult.Done(0), TaskResult.Failed("timeout")]
+for item in outcomes {
+    match item {
+        TaskResult.Done(v) if v > 0 => print("OK: value = $v")
+        TaskResult.Done(0) => print("OK: empty result")
+        TaskResult.Failed(reason) => print("ERR: $reason")
+        _ => {}
+    }
+}

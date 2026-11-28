@@ -1,0 +1,45 @@
+// Astez Systems Style Demo — type/on, unboxed structs, Result '!', arena & C FFI
+
+extern "C" fn puts(msg: ptr<u8>) -> i32
+
+pub type Vec3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64 = 0.0
+}
+
+on Vec3 {
+    pub fn dot(self, other: Vec3) -> f64 =
+        self.x * other.x + self.y * other.y + self.z * other.z
+
+    pub fn scale(mut self, f: f64) {
+        self.x *= f
+        self.y *= f
+        self.z *= f
+    }
+}
+
+pub enum Status<T> {
+    Ok(T)
+    Err(str)
+}
+
+fn read_config(path: str) -> Config ! IoError {
+    text := fs.read_text(path)!
+    port := parse_int(text) ?? 8080
+    Config(port: port)
+}
+
+fn process_packets(buf: [u8]) {
+    with arena as a {
+        frame := a.alloc(PacketHeader, buf)
+        match frame.status {
+            Status.Ok(size) if size > 0 => handle(frame, size)
+            Status.Err(reason) => {
+                log("packet failed: $reason")
+                return
+            }
+            _ => {}
+        }
+    }
+}

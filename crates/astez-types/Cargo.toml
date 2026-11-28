@@ -1,0 +1,15 @@
+[package]
+name = "astez-types"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+astez-diagnostics = { path = "../astez-diagnostics" }
+astez-ast = { path = "../astez-ast" }
+
+[dev-dependencies]
+astez-parser = { path = "../astez-parser" }
+
+[lints]
+workspace = true

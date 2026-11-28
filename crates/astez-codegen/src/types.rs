@@ -1,0 +1,129 @@
+use astez_ast::{TypeExpr, TypeKind};
+
+/// Specialized native C11 type representation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CType {
+    Void,
+    Bool,
+    I32,
+    I64,
+    U8,
+    F64,
+    Str,
+    Char,
+    OptInt,
+    Result(Box<CType>),
+    List(Box<CType>),
+    Ptr(Box<CType>),
+    Struct(String),
+    StructPtr(String),
+    Enum(String),
+    Arena,
+    Chan,
+    Task,
+}
+
+impl CType {
+    pub fn from_ast(ty: &TypeExpr, known_enums: &[String]) -> Self {
+        match &ty.kind {
+            TypeKind::Named { name, generics } => match name.name.as_str() {
+                "void" | "nil" => CType::Void,
+                "bool" => CType::Bool,
+                "i32" => CType::I32,
+                "u8" => CType::U8,
+                "int" | "i8" | "i16" | "i64" | "u16" | "u32" | "u64" | "isize" | "usize" => {
+                    CType::I64
+                }
+                "float" | "f32" | "f64" => CType::F64,
+                "str" | "String" => CType::Str,
+                "char" => CType::Char,
+                "Arena" => CType::Arena,
+                "Channel" => CType::Chan,
+                "Task" => CType::Task,
+                "List" | "Vec" => {
+                    let inner = generics
+                        .first()
+                        .map(|g| Self::from_ast(g, known_enums))
+                        .unwrap_or(CType::I64);
+                    CType::List(Box::new(inner))
+                }
+                "ptr" => {
+                    let inner = generics
+                        .first()
+                        .map(|g| Self::from_ast(g, known_enums))
+                        .unwrap_or(CType::U8);
+                    CType::Ptr(Box::new(inner))
+                }
+                other => {
+                    if known_enums.iter().any(|e| e == other) {
+                        CType::Enum(other.to_string())
+                    } else {
+                        CType::Struct(other.to_string())
+                    }
+                }
+            },
+            TypeKind::Slice(inner) => CType::List(Box::new(Self::from_ast(inner, known_enums))),
+            TypeKind::Optional(inner) => match Self::from_ast(inner, known_enums) {
+                CType::I64 => CType::OptInt,
+                other => other,
+            },
+            TypeKind::Result { ok, .. } => {
+                CType::Result(Box::new(Self::from_ast(ok, known_enums)))
+            }
+            TypeKind::Tuple(_) | TypeKind::Fn { .. } => CType::I64,
+        }
+    }
+
+    pub fn list_c_name(elem: &CType) -> &'static str {
+        match elem {
+            CType::F64 => "AzList_f64",
+            CType::Str => "AzList_str",
+            _ => "AzList_i64",
+        }
+    }
+
+    pub fn to_c(&self) -> String {
+        match self {
+            CType::Void => "void".into(),
+            CType::Bool => "bool".into(),
+            CType::I32 => "int32_t".into(),
+            CType::I64 => "int64_t".into(),
+            CType::U8 => "uint8_t".into(),
+            CType::F64 => "double".into(),
+            CType::Str => "const char*".into(),
+            CType::Char => "int32_t".into(),
+            CType::OptInt => "AzOptInt".into(),
+            CType::Result(_) => "AzResult".into(),
+            CType::List(elem) => Self::list_c_name(elem).into(),
+            CType::Ptr(inner) => match inner.as_ref() {
+                CType::U8 => "const char*".into(),
+                other => format!("{}*", other.to_c()),
+            },
+            CType::Struct(name) => format!("Az_{}", name),
+            CType::StructPtr(name) => format!("Az_{}*", name),
+            CType::Enum(name) => format!("Az_{}", name),
+            CType::Arena => "AzArena".into(),
+            CType::Chan => "AzChan*".into(),
+            CType::Task => "AzTask".into(),
+        }
+    }
+
+    pub fn printf_spec(&self) -> &'static str {
+        match self {
+            CType::I64 => "%lld",
+            CType::I32 | CType::U8 => "%d",
+            CType::F64 => "%.6g",
+            CType::Bool | CType::Str | CType::Ptr(_) => "%s",
+            CType::Char => "%c",
+            _ => "%p",
+        }
+    }
+
+    pub fn is_float(&self) -> bool {
+        matches!(self, CType::F64)
+    }
+
+    pub fn is_int(&self) -> bool {
+        matches!(self, CType::I64 | CType::I32 | CType::U8)
+    }
+}

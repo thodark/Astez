@@ -1,0 +1,78 @@
+{
+  "name": "astez-lang",
+  "displayName": "Astez (.az)",
+  "description": "Syntax highlighting, commands (Run/Test/Build/Format via vyloz), and language support for the Astez (.az) programming language.",
+  "version": "0.1.0",
+  "publisher": "astez",
+  "icon": "icon.png",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
+  "activationEvents": [
+    "onLanguage:astez"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "astez",
+        "aliases": ["Astez", "astez", "az"],
+        "extensions": [".az"],
+        "configuration": "./language-configuration.json",
+        "icon": {
+          "light": "./file-icon.png",
+          "dark": "./file-icon.png"
+        }
+      }
+    ],
+    "grammars": [
+      {
+        "language": "astez",
+        "scopeName": "source.astez",
+        "path": "./syntaxes/astez.tmLanguage.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "astez.runFile",
+        "title": "Astez: Run Current File (vyloz run)",
+        "icon": "$(play)"
+      },
+      {
+        "command": "astez.testFile",
+        "title": "Astez: Run Tests (vyloz test)"
+      },
+      {
+        "command": "astez.buildRelease",
+        "title": "Astez: Build Native Release Binary (vyloz build --release)"
+      },
+      {
+        "command": "astez.formatFile",
+        "title": "Astez: Format File (vyloz fmt)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "when": "resourceLangId == astez",
+          "command": "astez.runFile",
+          "group": "navigation"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Astez",
+      "properties": {
+        "astez.executablePath": {
+          "type": "string",
+          "default": "vyloz",
+          "description": "Path to the Astez toolchain executable (`vyloz`)."
+        }
+      }
+    }
+  }
+}

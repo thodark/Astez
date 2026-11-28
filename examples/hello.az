@@ -1,0 +1,16 @@
+// Astez Scripting Style Demo — khối {}, không dấu ';', siêu gọn & linh hoạt
+
+fn greet(name, times = 1) {
+    for i in 0..times {
+        print("Xin chào $name! (#$(i + 1))")
+    }
+}
+
+// Hàm biểu thức 1 dòng không cần {} hay return
+fn square(x) = x * x
+
+users := ["An", "Bình", "Chi", "Dũng"]
+
+users
+    |> filter(u -> u.len > 2)
+    |> each(u -> greet(u, 2))
