@@ -154,6 +154,7 @@ cd my_app && vyloz run
 ## Documentation
 
 - [Language Specification (`docs/spec.md`)](docs/spec.md)
+- [Changelog (`CHANGELOG.md`)](CHANGELOG.md)
 - [AI Coding Guide (`AGENTS.md`)](AGENTS.md)
 - [Editor Extension Guide (`editors/vscode-astez/README.md`)](editors/vscode-astez/README.md)
 - [Examples (`examples/`)](examples/)
