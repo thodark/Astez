@@ -170,7 +170,7 @@ Zero-overhead direct C ABI calls in Native AOT builds.
   - `map`: `.len`, `.keys()`, `.values()`, `.has(k)`, `.remove(k)`
 - **`json`:** `json.parse(text) -> any ! str`, `json.stringify(val) -> str`
 - **`http`:** `http.get(url) -> Map ! str`, `http.serve(addr, handler)`, `http.serve_once(addr, handler)`
-- **`os`:** `os.args()`, `os.env(key)`, `os.cwd() -> str ! str`, `os.platform()`, `os.exec(cmd, args?) -> Map ! str`
-- **`fs`:** `fs.read`, `fs.write`, `fs.exists`, `fs.list_dir`, `fs.mkdir`, `fs.remove`
-- **`math`:** `sqrt`, `abs`, `pow`, `sin`, `cos`, `floor`, `ceil`, `min`, `max`, `PI`
-- **`time`:** `time.now_ms()`, `time.sleep(ms)`
+- **`os`:** `os.args()`, `os.env(key)`, `os.cwd() -> str`, `os.platform()`, `os.exec(cmd, args?) -> Map ! str` (`code`, `status`, `stdout`, `stderr`)
+- **`fs`:** `fs.read_text` / `fs.read`, `fs.write_text` / `fs.write`, `fs.exists`, `fs.list_dir`, `fs.mkdir`, `fs.remove`
+- **`math`:** `sqrt`, `abs`, `pow`, `sin`, `cos`, `floor`, `ceil`, `min`, `max`, `pi` / `PI`, `e` / `E`
+- **`time`:** `time.now()`, `time.ms()` / `time.now_ms()`, `time.sleep(ms)`

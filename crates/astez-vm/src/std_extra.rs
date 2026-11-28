@@ -527,6 +527,7 @@ fn os_exec(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
                 .alloc_str(String::from_utf8_lossy(&out.stderr).into_owned());
             let entries = vec![
                 (vm.heap.alloc_str("code"), code),
+                (vm.heap.alloc_str("status"), code),
                 (vm.heap.alloc_str("stdout"), stdout),
                 (vm.heap.alloc_str("stderr"), stderr),
             ];

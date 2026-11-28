@@ -35,15 +35,38 @@ pub fn register_stdlib(vm: &mut Vm) {
     vm.define_native("each", native_each);
     vm.define_native("reduce", native_reduce);
 
-    // `math` namespace
+    // `math` namespace (supports both `pi`/`e` and `PI`/`E`, plus `pow`/`sin`/`cos`)
     let math_entries = vec![
         (vm.heap.alloc_str("pi"), Value::float(std::f64::consts::PI)),
+        (vm.heap.alloc_str("PI"), Value::float(std::f64::consts::PI)),
         (vm.heap.alloc_str("e"), Value::float(std::f64::consts::E)),
+        (vm.heap.alloc_str("E"), Value::float(std::f64::consts::E)),
         (
             vm.heap.alloc_str("sqrt"),
             vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
                 name: "math.sqrt",
                 func: math_sqrt,
+            })),
+        ),
+        (
+            vm.heap.alloc_str("pow"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "math.pow",
+                func: math_pow,
+            })),
+        ),
+        (
+            vm.heap.alloc_str("sin"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "math.sin",
+                func: math_sin,
+            })),
+        ),
+        (
+            vm.heap.alloc_str("cos"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "math.cos",
+                func: math_cos,
             })),
         ),
         (
@@ -85,7 +108,7 @@ pub fn register_stdlib(vm: &mut Vm) {
     let math_map = vm.heap.alloc_val(HeapObj::Map(math_entries));
     vm.define_global("math", math_map);
 
-    // `time` namespace
+    // `time` namespace (`ms` and alias `now_ms`)
     let time_entries = vec![
         (
             vm.heap.alloc_str("now"),
@@ -102,6 +125,13 @@ pub fn register_stdlib(vm: &mut Vm) {
             })),
         ),
         (
+            vm.heap.alloc_str("now_ms"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "time.now_ms",
+                func: time_ms,
+            })),
+        ),
+        (
             vm.heap.alloc_str("sleep"),
             vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
                 name: "time.sleep",
@@ -112,7 +142,7 @@ pub fn register_stdlib(vm: &mut Vm) {
     let time_map = vm.heap.alloc_val(HeapObj::Map(time_entries));
     vm.define_global("time", time_map);
 
-    // `fs` namespace (returns `Ok`/`Err` Result for `read_text` so `fs.read_text(p)!` works natively!)
+    // `fs` namespace (`read_text`/`write_text` + short aliases `read`/`write`)
     let fs_entries = vec![
         (
             vm.heap.alloc_str("read_text"),
@@ -122,9 +152,23 @@ pub fn register_stdlib(vm: &mut Vm) {
             })),
         ),
         (
+            vm.heap.alloc_str("read"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "fs.read",
+                func: fs_read_text,
+            })),
+        ),
+        (
             vm.heap.alloc_str("write_text"),
             vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
                 name: "fs.write_text",
+                func: fs_write_text,
+            })),
+        ),
+        (
+            vm.heap.alloc_str("write"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "fs.write",
                 func: fs_write_text,
             })),
         ),
@@ -467,6 +511,37 @@ fn math_sqrt(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(Value::float(x.sqrt()))
 }
 
+fn math_pow(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("math.pow", args, 2)?;
+    let a = vm
+        .heap
+        .as_number_f64(args[0])
+        .ok_or_else(|| RuntimeError::new("`math.pow` expects numbers"))?;
+    let b = vm
+        .heap
+        .as_number_f64(args[1])
+        .ok_or_else(|| RuntimeError::new("`math.pow` expects numbers"))?;
+    Ok(Value::float(a.powf(b)))
+}
+
+fn math_sin(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("math.sin", args, 1)?;
+    let x = vm
+        .heap
+        .as_number_f64(args[0])
+        .ok_or_else(|| RuntimeError::new("`math.sin` expects a number"))?;
+    Ok(Value::float(x.sin()))
+}
+
+fn math_cos(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("math.cos", args, 1)?;
+    let x = vm
+        .heap
+        .as_number_f64(args[0])
+        .ok_or_else(|| RuntimeError::new("`math.cos` expects a number"))?;
+    Ok(Value::float(x.cos()))
+}
+
 fn math_abs(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     expect_arity("math.abs", args, 1)?;
     if let Some(i) = vm.heap.as_int(args[0]) {
@@ -584,7 +659,7 @@ pub fn chan_recv(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
         _ => return Err(RuntimeError::new("expected a channel")),
     };
     match ch.recv()? {
-        Some(sv) => Ok(sv.into_value(&mut vm.heap)),
+        Some(sv) => Ok(vm.materialize_send_value(sv)),
         None => Ok(Value::NIL),
     }
 }
@@ -606,7 +681,7 @@ pub fn task_join(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
         _ => return Err(RuntimeError::new("expected a task handle")),
     };
     let sv = task.join()?;
-    Ok(sv.into_value(&mut vm.heap))
+    Ok(vm.materialize_send_value(sv))
 }
 
 fn fs_read_text(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {

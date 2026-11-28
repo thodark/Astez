@@ -204,4 +204,43 @@ print("msg=$msg joined=$joined")
         assert!(stdout.contains("caught=zero"), "stdout: {}", stdout);
         assert!(stdout.contains("msg=native-thread-ok joined=123"), "stdout: {}", stdout);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn compiles_win32_extern_c_without_windows_h_prototype_conflict() {
+        let src = r#"
+extern "C" fn GetTickCount64() -> i64
+extern "system" fn GetCurrentProcessId() -> u32
+
+t := GetTickCount64()
+pid := GetCurrentProcessId()
+assert(t > 0, "tick count should be positive")
+assert(pid > 0, "pid should be positive")
+print("win32_ok pid=$pid pow=$(math.pow(2.0, 4.0)) ms=$(time.now_ms())")
+"#;
+        let parsed = parse_source(src, FileId(0));
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+
+        let exe_path = std::env::temp_dir().join(format!(
+            "astez_win32_ffi_test_{}.exe",
+            std::process::id()
+        ));
+        let res = build_native(
+            &parsed.program,
+            &BuildOptions {
+                output_path: exe_path.clone(),
+                release: true,
+                keep_c: false,
+            },
+        )
+        .expect("win32 FFI native build failed");
+        assert!(res.diagnostics.is_empty(), "{:?}", res.diagnostics);
+
+        let run = Command::new(&exe_path).output().expect("failed to run");
+        let _ = std::fs::remove_file(&exe_path);
+        assert!(run.status.success());
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(stdout.contains("win32_ok pid="), "stdout: {}", stdout);
+        assert!(stdout.contains("pow=16"), "stdout: {}", stdout);
+    }
 }

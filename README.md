@@ -14,7 +14,7 @@
   <img src="https://img.shields.io/badge/CLI-vyloz-2563eb?style=flat-square" alt="CLI vyloz" />
   <img src="https://img.shields.io/badge/rust-100%25%20safe%20(forbid%20unsafe)-orange?style=flat-square" alt="100% Safe Rust" />
   <img src="https://img.shields.io/badge/dependencies-0%20crates-16a34a?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/tests-45%20passing-10b981?style=flat-square" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/tests-52%20passing-10b981?style=flat-square" alt="Tests Passing" />
 </p>
 
 ---

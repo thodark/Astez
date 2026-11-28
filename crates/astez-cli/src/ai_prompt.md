@@ -19,7 +19,6 @@ You are writing **Astez** (`.az`), a curly-brace, semicolon-free general-purpose
 | `None` / `null` / `undefined` | `nil` |
 | `{}` for an empty map | `#{}` or `#{ "k": 1 }` (`{}` alone is an empty block; `#{ ... }` is always a Map!) |
 | `async fn` / `await` | `t := spawn(() -> { ... })` + `t.join()` + `ch := chan()` |
-| `"val=$(map[\"k\"])"` (escaped quotes inside `$(...)`) | Bind first: `v := map["k"]`, then `"val=$v"` |
 | `self.x = 1` inside `fn f(self)` | Use `mut self`: `fn f(mut self) { self.x = 1 }` |
 | Returning arena-allocated objects out of `with arena` | Only return primitives/owned copies; arena pointers cannot escape (`E0311`) |
 
@@ -161,10 +160,10 @@ extern "C" fn puts(s: ptr<u8>) -> i32
   - `map` methods: `.len`, `.keys()`, `.values()`, `.has(k)`, `.remove(k)`
 - **`json`:** `json.parse(text) -> any ! str`, `json.stringify(val) -> str`
 - **`http`:** `http.get(url) -> Map ! str` (returns `#{"status", "body"}`), `http.serve(addr, req -> resp)`, `http.serve_once(addr, req -> resp)` (`req` has `"method"`, `"path"`, `"body"`; `resp` is string or `#{"status", "content_type", "body"}`)
-- **`os`:** `os.args()`, `os.env(key)`, `os.cwd() -> str ! str`, `os.platform()`, `os.exec(cmd, args?) -> Map ! str` (`#{"status", "stdout", "stderr"}`)
-- **`fs`:** `fs.read(path)`, `fs.write(path, content)`, `fs.exists(path)`, `fs.list_dir(path)`, `fs.mkdir(path)`, `fs.remove(path)`
-- **`math`:** `math.sqrt`, `math.abs`, `math.pow`, `math.sin`, `math.cos`, `math.floor`, `math.ceil`, `math.min`, `math.max`, `math.PI`
-- **`time`:** `time.now_ms() -> f64`, `time.sleep(ms: i64)`
+- **`os`:** `os.args()`, `os.env(key)`, `os.cwd() -> str`, `os.platform()`, `os.exec(cmd, args?) -> Map ! str` (`#{"code", "status", "stdout", "stderr"}`)
+- **`fs`:** `fs.read_text(path)` / `fs.read(path)`, `fs.write_text(path, content)` / `fs.write(path, content)`, `fs.exists(path)`, `fs.list_dir(path)`, `fs.mkdir(path)`, `fs.remove(path)`
+- **`math`:** `math.sqrt`, `math.abs`, `math.pow`, `math.sin`, `math.cos`, `math.floor`, `math.ceil`, `math.min`, `math.max`, `math.pi` / `math.PI`, `math.e` / `math.E`
+- **`time`:** `time.now() -> f64`, `time.ms() -> i64` (alias `time.now_ms()`), `time.sleep(ms: i64)`
 
 ---
 

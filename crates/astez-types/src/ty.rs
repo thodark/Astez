@@ -51,6 +51,12 @@ impl Ty {
                         let inner = g.into_iter().next().unwrap_or(Ty::Any);
                         Ty::List(Box::new(inner))
                     }
+                    "Map" | "Dict" => {
+                        let mut it = g.into_iter();
+                        let k = it.next().unwrap_or(Ty::Any);
+                        let v = it.next().unwrap_or(Ty::Any);
+                        Ty::Map(Box::new(k), Box::new(v))
+                    }
                     other => Ty::Named {
                         name: other.to_string(),
                         generics: g,
@@ -118,6 +124,9 @@ impl Ty {
             (Ty::List(a), Ty::List(b))
             | (Ty::List(a), Ty::Slice(b))
             | (Ty::Slice(a), Ty::Slice(b)) => a.is_compatible_with(b),
+            (Ty::Map(k1, v1), Ty::Map(k2, v2)) => {
+                k1.is_compatible_with(k2) && v1.is_compatible_with(v2)
+            }
             (Ty::Tuple(a), Ty::Tuple(b)) => {
                 a.len() == b.len()
                     && a.iter()

@@ -47,11 +47,14 @@ struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     fn new(src: &'a str, file_id: FileId) -> Self {
+        // Silently skip leading UTF-8 BOM (\u{FEFF}) common on Windows editors/PowerShell,
+        // preserving exact byte offsets into `SourceMap`.
+        let start_pos = if src.starts_with('\u{FEFF}') { 3 } else { 0 };
         Self {
             src,
             bytes: src.as_bytes(),
             file_id,
-            pos: 0,
+            pos: start_pos,
             tokens: Vec::new(),
             diagnostics: Vec::new(),
             delim_stack: Vec::new(),
@@ -134,6 +137,9 @@ impl<'a> Lexer<'a> {
                 }
                 b'"' => {
                     self.lex_string(false);
+                }
+                b'\\' if !self.interp_stack.is_empty() && self.peek_byte_at(1) == Some(b'"') => {
+                    self.lex_escaped_interp_string();
                 }
                 b'\'' => {
                     self.lex_char();
@@ -461,6 +467,39 @@ impl<'a> Lexer<'a> {
         }
     }
 
+    /// Scans an escaped string literal `\"...\"` nested inside a `$(...)` interpolation
+    /// (e.g. `"val=$(m[\"k\"])"`), complementing unescaped `"val=$(m["k"])"`.
+    fn lex_escaped_interp_string(&mut self) {
+        let start = self.pos;
+        self.pos += 2; // opening `\"`
+        let mut buf = String::new();
+        while let Some(ch) = self.peek_char() {
+            if ch == '\\' && self.peek_byte_at(1) == Some(b'"') {
+                self.pos += 2; // closing `\"`
+                self.emit(TokenKind::StringLit(buf), start, self.pos);
+                return;
+            }
+            if ch == '\\' {
+                self.pos += 1;
+                if let Some(escaped) = self.lex_escape_sequence() {
+                    buf.push(escaped);
+                }
+                continue;
+            }
+            if ch == '\n' || ch == '\r' {
+                break;
+            }
+            buf.push(ch);
+            self.pos += ch.len_utf8();
+        }
+        self.diagnostics.push(
+            Diagnostic::error("unterminated string literal inside interpolation")
+                .with_code("E0004")
+                .with_label(self.span(start, self.pos), "expected closing `\\\"`"),
+        );
+        self.emit(TokenKind::StringLit(buf), start, self.pos);
+    }
+
     fn lex_escape_sequence(&mut self) -> Option<char> {
         let esc_start = self.pos.saturating_sub(1);
         let ch = self.bump_char()?;
@@ -537,6 +576,7 @@ impl<'a> Lexer<'a> {
             }
             (b'#', Some(b'{')) => {
                 self.pos += 2;
+                self.delim_stack.push(Delim::Brace);
                 TokenKind::HashLBrace
             }
             (b'+', Some(b'=')) => {
@@ -835,5 +875,36 @@ fn main() {
         let (_, diags) = kinds("/* never closed\nx := 1\n");
         assert_eq!(diags.len(), 1);
         assert_eq!(diags[0].code.as_deref(), Some("E0008"));
+    }
+
+    #[test]
+    fn skips_utf8_bom_and_supports_nested_interp_quotes_and_hash_map_in_spawn() {
+        let bom_src = "\u{FEFF}x := 1\n";
+        let (toks, diags) = kinds(bom_src);
+        assert!(diags.is_empty(), "BOM should not error: {:?}", diags);
+        assert_eq!(toks[0], TokenKind::Ident("x".into()));
+
+        // Both unescaped `"..."` and escaped `\"...\"` inside `$(...)`
+        let interp_unescaped = r#"s := "v=$(m["k"])""#;
+        let (t1, d1) = kinds(interp_unescaped);
+        assert!(d1.is_empty(), "unescaped nested quote failed: {:?}", d1);
+        assert!(t1.contains(&TokenKind::StringLit("k".into())));
+
+        let interp_escaped = r#"s := "v=$(m[\"k\"])""#;
+        let (t2, d2) = kinds(interp_escaped);
+        assert!(d2.is_empty(), "escaped nested quote failed: {:?}", d2);
+        assert!(t2.contains(&TokenKind::StringLit("k".into())));
+
+        // `#{...}` map literal inside `spawn(() -> { ... })` must NOT pop lambda's Brace delimiter
+        let spawn_src = "spawn(() -> {\n    cfg := #{ \"a\": 1 }\n    ready.send(true)\n    while true { break }\n})\n";
+        let (t3, d3) = kinds(spawn_src);
+        assert!(d3.is_empty(), "spawn + map lex failed: {:?}", d3);
+        // Must have a Newline between `ready.send(true)` and `while`!
+        let while_pos = t3.iter().position(|k| *k == TokenKind::KwWhile).unwrap();
+        assert_eq!(
+            t3[while_pos - 1],
+            TokenKind::Newline,
+            "expected Newline before `while` after map literal inside spawn lambda"
+        );
     }
 }

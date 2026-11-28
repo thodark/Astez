@@ -8,6 +8,9 @@ pub enum CType {
     I32,
     I64,
     U8,
+    U32,
+    U64,
+    USize,
     F64,
     Str,
     Char,
@@ -31,9 +34,10 @@ impl CType {
                 "bool" => CType::Bool,
                 "i32" => CType::I32,
                 "u8" => CType::U8,
-                "int" | "i8" | "i16" | "i64" | "u16" | "u32" | "u64" | "isize" | "usize" => {
-                    CType::I64
-                }
+                "u32" => CType::U32,
+                "u64" => CType::U64,
+                "usize" => CType::USize,
+                "int" | "i8" | "i16" | "i64" | "u16" | "isize" => CType::I64,
                 "float" | "f32" | "f64" => CType::F64,
                 "str" | "String" => CType::Str,
                 "char" => CType::Char,
@@ -89,6 +93,9 @@ impl CType {
             CType::I32 => "int32_t".into(),
             CType::I64 => "int64_t".into(),
             CType::U8 => "uint8_t".into(),
+            CType::U32 => "uint32_t".into(),
+            CType::U64 => "uint64_t".into(),
+            CType::USize => "size_t".into(),
             CType::F64 => "double".into(),
             CType::Str => "const char*".into(),
             CType::Char => "int32_t".into(),
@@ -111,6 +118,8 @@ impl CType {
     pub fn printf_spec(&self) -> &'static str {
         match self {
             CType::I64 => "%lld",
+            CType::U64 | CType::USize => "%llu",
+            CType::U32 => "%u",
             CType::I32 | CType::U8 => "%d",
             CType::F64 => "%.6g",
             CType::Bool | CType::Str | CType::Ptr(_) => "%s",
@@ -124,6 +133,9 @@ impl CType {
     }
 
     pub fn is_int(&self) -> bool {
-        matches!(self, CType::I64 | CType::I32 | CType::U8)
+        matches!(
+            self,
+            CType::I64 | CType::I32 | CType::U8 | CType::U32 | CType::U64 | CType::USize
+        )
     }
 }

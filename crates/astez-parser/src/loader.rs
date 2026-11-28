@@ -17,12 +17,25 @@ pub struct LoadOutput {
 /// Recursively loads `entry_path` and all `import` / `from ... import` dependencies into a
 /// single linked [`Program`] ready for type-checking, bytecode VM, and Native AOT compilation.
 pub fn load_project(entry_path: &Path, sources: &mut SourceMap) -> LoadOutput {
+    let canonical = fs::canonicalize(entry_path).unwrap_or_else(|_| entry_path.to_path_buf());
+    let start_dir = canonical
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+    let project_root = find_project_root(&start_dir);
+    let project_src = project_root
+        .as_ref()
+        .map(|r| r.join("src"))
+        .filter(|p| p.is_dir());
+
     let mut loader = ModuleLoader {
         sources,
         diagnostics: Vec::new(),
         loaded_files: Vec::new(),
         in_progress: HashSet::new(),
         cached_modules: HashMap::new(),
+        project_root,
+        project_src,
     };
     let program = loader.load_entry(entry_path);
     LoadOutput {
@@ -30,6 +43,18 @@ pub fn load_project(entry_path: &Path, sources: &mut SourceMap) -> LoadOutput {
         diagnostics: loader.diagnostics,
         loaded_files: loader.loaded_files,
     }
+}
+
+/// Walks parent directories looking for an `az.toml` manifest to identify the project root.
+fn find_project_root(start_dir: &Path) -> Option<PathBuf> {
+    let mut cur = Some(start_dir);
+    while let Some(dir) = cur {
+        if dir.join("az.toml").is_file() {
+            return Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    None
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +75,8 @@ struct ModuleLoader<'a> {
     loaded_files: Vec<PathBuf>,
     in_progress: HashSet<PathBuf>,
     cached_modules: HashMap<PathBuf, ModuleExports>,
+    project_root: Option<PathBuf>,
+    project_src: Option<PathBuf>,
 }
 
 impl<'a> ModuleLoader<'a> {
@@ -130,7 +157,12 @@ impl<'a> ModuleLoader<'a> {
         ns_rewrites: &mut HashMap<String, HashMap<String, String>>,
         direct_rewrites: &mut HashMap<String, String>,
     ) {
-        let Some(mod_file) = resolve_module_file(base_dir, path) else {
+        let Some(mod_file) = resolve_module_file(
+            base_dir,
+            self.project_src.as_deref(),
+            self.project_root.as_deref(),
+            path,
+        ) else {
             let mod_name = path
                 .iter()
                 .map(|p| p.name.as_str())
@@ -331,8 +363,8 @@ impl<'a> ModuleLoader<'a> {
     }
 }
 
-fn resolve_module_file(base_dir: &Path, path: &[Ident]) -> Option<PathBuf> {
-    let mut rel = base_dir.to_path_buf();
+fn try_resolve_in_dir(dir: &Path, path: &[Ident]) -> Option<PathBuf> {
+    let mut rel = dir.to_path_buf();
     for part in path {
         rel.push(&part.name);
     }
@@ -343,6 +375,28 @@ fn resolve_module_file(base_dir: &Path, path: &[Ident]) -> Option<PathBuf> {
     let as_dir_mod = rel.join("mod.az");
     if as_dir_mod.is_file() {
         return Some(as_dir_mod);
+    }
+    None
+}
+
+fn resolve_module_file(
+    base_dir: &Path,
+    project_src: Option<&Path>,
+    project_root: Option<&Path>,
+    path: &[Ident],
+) -> Option<PathBuf> {
+    if let Some(found) = try_resolve_in_dir(base_dir, path) {
+        return Some(found);
+    }
+    if let Some(src_dir) = project_src {
+        if let Some(found) = try_resolve_in_dir(src_dir, path) {
+            return Some(found);
+        }
+    }
+    if let Some(root_dir) = project_root {
+        if let Some(found) = try_resolve_in_dir(root_dir, path) {
+            return Some(found);
+        }
     }
     None
 }

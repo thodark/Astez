@@ -162,3 +162,22 @@ cfg := Config(port: "oops")
     assert!(bad.has_errors());
     assert_eq!(bad.diagnostics[0].code.as_deref(), Some("E0301"));
 }
+
+#[test]
+fn unifies_bare_map_and_list_annotations_with_generic_forms() {
+    let out = check(
+        r#"
+fn wrap(m: Map, xs: List) -> Map {
+    #{ "items": xs, "nested": m }
+}
+
+res := wrap(#{ "a": 1 }, [10, 20, 30])
+"#,
+        CheckOptions::default(),
+    );
+    assert!(
+        !out.has_errors(),
+        "bare Map/List annotations should unify with Map<any, any>/List<any>: {:?}",
+        out.diagnostics
+    );
+}

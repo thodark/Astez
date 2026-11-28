@@ -109,3 +109,36 @@ fn detects_circular_imports() {
         loaded.diagnostics
     );
 }
+
+#[test]
+fn resolves_imports_from_project_src_dir_when_running_tests_in_tests_dir() {
+    let dir = temp_project_dir("tests_import_src");
+    fs::create_dir_all(dir.join("src").join("sensors")).unwrap();
+    fs::create_dir_all(dir.join("tests")).unwrap();
+    fs::write(
+        dir.join("az.toml"),
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nentry = \"src/main.az\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("src").join("sensors").join("cpu.az"),
+        "pub fn load() -> i64 = 75\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("tests").join("cpu_test.az"),
+        "import sensors.cpu as c\nfn test_cpu() { assert(c.load() == 75) }\n",
+    )
+    .unwrap();
+
+    let mut sm = SourceMap::new();
+    let loaded = load_project(&dir.join("tests").join("cpu_test.az"), &mut sm);
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(
+        loaded.diagnostics.is_empty(),
+        "tests/ should resolve imports against src/ via az.toml: {:?}",
+        loaded.diagnostics
+    );
+    assert_eq!(loaded.loaded_files.len(), 2);
+}

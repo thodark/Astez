@@ -212,7 +212,8 @@ OPTIONS:
 
 /// Reads `entry = "..."` from `az.toml` in the current directory if present.
 fn manifest_entry() -> Option<String> {
-    let text = fs::read_to_string("az.toml").ok()?;
+    let raw = fs::read_to_string("az.toml").ok()?;
+    let text = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
     for line in text.lines() {
         let trimmed = line.trim();
         if let Some(rest) = trimmed.strip_prefix("entry") {
@@ -325,19 +326,37 @@ fn discover_test_files(target: Option<&str>) -> Vec<PathBuf> {
     if tests_dir.is_dir() {
         files.extend(collect_test_az_in_dir(tests_dir));
     }
+    let src_dir = Path::new("src");
+    if src_dir.is_dir() {
+        files.extend(collect_test_az_in_dir(src_dir));
+    }
     let examples_dir = Path::new("examples");
     if files.is_empty() && examples_dir.is_dir() {
         files.extend(collect_test_az_in_dir(examples_dir));
     }
+    files.sort();
+    files.dedup();
     files
 }
 
 fn collect_test_az_in_dir(dir: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
+    collect_test_az_recursive(dir, &mut out);
+    out.sort();
+    out
+}
+
+fn collect_test_az_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            if p.is_file() {
+            if p.is_dir() {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    if !matches!(name, "target" | ".git" | "node_modules") {
+                        collect_test_az_recursive(&p, out);
+                    }
+                }
+            } else if p.is_file() {
                 if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
                     if name.ends_with("_test.az") {
                         out.push(p);
@@ -346,8 +365,6 @@ fn collect_test_az_in_dir(dir: &Path) -> Vec<PathBuf> {
             }
         }
     }
-    out.sort();
-    out
 }
 
 fn cmd_test(target: Option<&str>, use_color: bool) -> ExitCode {

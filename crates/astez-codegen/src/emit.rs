@@ -268,10 +268,10 @@ impl CEmitter {
         for stmt in &program.items {
             match &stmt.kind {
                 StmtKind::ExternFn {
+                    abi,
                     name,
                     params,
                     return_ty,
-                    ..
                 } => {
                     let ps: Vec<(String, CType, bool)> = params
                         .iter()
@@ -288,25 +288,105 @@ impl CEmitter {
                         .as_ref()
                         .map(|t| CType::from_ast(t, &self.enum_names))
                         .unwrap_or(CType::Void);
-                    if !matches!(
+                    let is_libc_builtin = matches!(
                         name.name.as_str(),
-                        "puts" | "printf" | "putchar" | "strlen" | "malloc" | "free" | "exit"
-                    ) {
+                        "puts"
+                            | "printf"
+                            | "putchar"
+                            | "strlen"
+                            | "strcmp"
+                            | "memcpy"
+                            | "memset"
+                            | "malloc"
+                            | "calloc"
+                            | "realloc"
+                            | "free"
+                            | "exit"
+                            | "abort"
+                    );
+                    let is_win32_builtin = matches!(
+                        name.name.as_str(),
+                        "GetTickCount"
+                            | "GetTickCount64"
+                            | "Sleep"
+                            | "GetCurrentProcessId"
+                            | "GetCurrentThreadId"
+                            | "GetLastError"
+                            | "GetSystemTimes"
+                            | "GlobalMemoryStatusEx"
+                            | "QueryPerformanceCounter"
+                            | "QueryPerformanceFrequency"
+                            | "GetStdHandle"
+                            | "SetConsoleOutputCP"
+                            | "GetModuleHandleA"
+                            | "GetModuleHandleW"
+                            | "LoadLibraryA"
+                            | "LoadLibraryW"
+                            | "GetProcAddress"
+                            | "FreeLibrary"
+                            | "ExitProcess"
+                            | "GetEnvironmentVariableA"
+                            | "GetComputerNameA"
+                            | "GetSystemInfo"
+                            | "GetNativeSystemInfo"
+                            | "MessageBoxA"
+                            | "OutputDebugStringA"
+                            | "Beep"
+                            | "CreateFileA"
+                            | "ReadFile"
+                            | "WriteFile"
+                            | "CloseHandle"
+                    ) || matches!(abi.as_str(), "win32" | "windows");
+
+                    if !is_libc_builtin {
                         let pstr: Vec<String> = ps
                             .iter()
                             .map(|(pn, pt, _)| format!("{} {}", pt.to_c(), Self::c_ident(pn)))
                             .collect();
-                        let _ = writeln!(
-                            self.out,
-                            "extern {} {}({});",
-                            ret.to_c(),
-                            name.name,
-                            if pstr.is_empty() {
-                                "void".into()
-                            } else {
-                                pstr.join(", ")
-                            }
-                        );
+                        let param_list = if pstr.is_empty() {
+                            "void".into()
+                        } else {
+                            pstr.join(", ")
+                        };
+                        if is_win32_builtin {
+                            // `<windows.h>` is already included on `_WIN32`; avoid re-declaring
+                            // Win32 APIs with conflicting C types (e.g. `ULONGLONG WINAPI` vs `int64_t`).
+                            let _ = writeln!(self.out, "#ifndef _WIN32");
+                            let _ = writeln!(
+                                self.out,
+                                "extern {} {}({});",
+                                ret.to_c(),
+                                name.name,
+                                param_list
+                            );
+                            let _ = writeln!(self.out, "#endif");
+                        } else if matches!(abi.as_str(), "system" | "stdcall") {
+                            let _ = writeln!(self.out, "#ifdef _WIN32");
+                            let _ = writeln!(
+                                self.out,
+                                "extern {} WINAPI {}({});",
+                                ret.to_c(),
+                                name.name,
+                                param_list
+                            );
+                            let _ = writeln!(self.out, "#else");
+                            let _ = writeln!(
+                                self.out,
+                                "extern {} {}({});",
+                                ret.to_c(),
+                                name.name,
+                                param_list
+                            );
+                            let _ = writeln!(self.out, "#endif");
+                        } else {
+                            let _ = writeln!(
+                                self.out,
+                                "extern {} {}({});",
+                                ret.to_c(),
+                                name.name,
+                                param_list
+                            );
+                        }
                     }
                     self.functions.insert(
                         name.name.clone(),
@@ -1188,9 +1268,13 @@ impl CEmitter {
             let (code, ty) = self.emit_expr(&arg.value);
             match ty {
                 CType::I64 => self.writeln_indented(&format!("az_print_i64({});", code)),
-                CType::I32 | CType::U8 => {
+                CType::I32 | CType::U8 | CType::U32 => {
                     self.writeln_indented(&format!("az_print_i64((int64_t)({}));", code))
                 }
+                CType::U64 | CType::USize => self.writeln_indented(&format!(
+                    "printf(\"%llu\", (unsigned long long)({}));",
+                    code
+                )),
                 CType::F64 => self.writeln_indented(&format!("az_print_f64({});", code)),
                 CType::Bool => self.writeln_indented(&format!("az_print_bool({});", code)),
                 CType::Str | CType::Ptr(_) => {
@@ -1237,6 +1321,10 @@ impl CEmitter {
                             fmt_str.push_str(ty.printf_spec());
                             match ty {
                                 CType::I64 => fmt_args.push(format!("(long long)({})", code)),
+                                CType::U64 | CType::USize => {
+                                    fmt_args.push(format!("(unsigned long long)({})", code))
+                                }
+                                CType::U32 => fmt_args.push(format!("(unsigned int)({})", code)),
                                 CType::Bool => {
                                     fmt_args.push(format!("(({}) ? \"true\" : \"false\")", code))
                                 }
@@ -1371,8 +1459,11 @@ impl CEmitter {
             }
             ExprKind::Field { object, field } => {
                 if let ExprKind::Ident(id) = &object.kind {
-                    if id.name == "math" && field.name == "pi" {
+                    if id.name == "math" && matches!(field.name.as_str(), "pi" | "PI") {
                         return ("3.14159265358979323846".into(), CType::F64);
+                    }
+                    if id.name == "math" && matches!(field.name.as_str(), "e" | "E") {
+                        return ("2.71828182845904523536".into(), CType::F64);
                     }
                     if self.enums.contains_key(&id.name) {
                         return (
@@ -1468,7 +1559,7 @@ impl CEmitter {
         if let ExprKind::Field { object, field } = &callee.kind {
             if let ExprKind::Ident(ns) = &object.kind {
                 match (ns.name.as_str(), field.name.as_str()) {
-                    ("time", "ms") => return ("az_time_ms()".into(), CType::I64),
+                    ("time", "ms" | "now_ms") => return ("az_time_ms()".into(), CType::I64),
                     ("time", "now") => return ("az_time_now()".into(), CType::F64),
                     ("time", "sleep") => {
                         let (a, _) = self.emit_expr(&args[0].value);
@@ -1477,6 +1568,19 @@ impl CEmitter {
                     ("math", "sqrt") => {
                         let (a, _) = self.emit_expr(&args[0].value);
                         return (format!("sqrt((double)({}))", a), CType::F64);
+                    }
+                    ("math", "pow") => {
+                        let (a, _) = self.emit_expr(&args[0].value);
+                        let (b, _) = self.emit_expr(&args[1].value);
+                        return (format!("pow((double)({}), (double)({}))", a, b), CType::F64);
+                    }
+                    ("math", "sin") => {
+                        let (a, _) = self.emit_expr(&args[0].value);
+                        return (format!("sin((double)({}))", a), CType::F64);
+                    }
+                    ("math", "cos") => {
+                        let (a, _) = self.emit_expr(&args[0].value);
+                        return (format!("cos((double)({}))", a), CType::F64);
                     }
                     ("math", "abs") => {
                         let (a, t) = self.emit_expr(&args[0].value);
@@ -1657,10 +1761,13 @@ impl CEmitter {
             if let Some(sig) = self.functions.get(&id.name).cloned() {
                 let emitted: Vec<String> =
                     args.iter().map(|a| self.emit_expr(&a.value).0).collect();
-                return (
-                    format!("{}({})", sig.c_name, emitted.join(", ")),
-                    sig.ret,
-                );
+                let raw_call = format!("{}({})", sig.c_name, emitted.join(", "));
+                let call = if sig.is_extern && !matches!(sig.ret, CType::Void) {
+                    format!("(({})({}))", sig.ret.to_c(), raw_call)
+                } else {
+                    raw_call
+                };
+                return (call, sig.ret);
             }
         }
 

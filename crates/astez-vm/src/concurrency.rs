@@ -1,9 +1,9 @@
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 
 use crate::heap::{Heap, HeapObj};
-use crate::value::Value;
+use crate::value::{ObjId, Value};
 use crate::vm::RuntimeError;
 
 /// Thread-safe, self-contained value transferred across `chan` channels and `spawn` task boundaries.
@@ -22,6 +22,13 @@ pub enum SendValue {
     ResultOk(Box<SendValue>),
     ResultErr(Box<SendValue>),
     EnumVariant { tag: String, fields: Vec<SendValue> },
+    Instance {
+        type_name: String,
+        field_names: Vec<String>,
+        fields: Vec<SendValue>,
+    },
+    /// Zero-upvalue function/constructor closure transferred by prototype index (e.g. enum constructors).
+    ClosureProto(usize),
     Channel(ChannelHandle),
 }
 
@@ -206,6 +213,27 @@ impl SendValue {
                     fields: fs,
                 })
             }
+            HeapObj::Instance { type_id, fields } => {
+                let (type_name, field_names) = match heap.get(*type_id) {
+                    HeapObj::TypeDef {
+                        name, field_names, ..
+                    } => (name.clone(), field_names.clone()),
+                    _ => (String::from("<instance>"), Vec::new()),
+                };
+                let mut fs = Vec::with_capacity(fields.len());
+                for &f in fields {
+                    fs.push(Self::from_value(heap, f)?);
+                }
+                Ok(SendValue::Instance {
+                    type_name,
+                    field_names,
+                    fields: fs,
+                })
+            }
+            HeapObj::Closure {
+                proto_idx,
+                upvalues,
+            } if upvalues.is_empty() => Ok(SendValue::ClosureProto(*proto_idx)),
             HeapObj::Channel(ch) => Ok(SendValue::Channel(ch.clone())),
             other => Err(RuntimeError::new(format!(
                 "cannot send value `{:?}` across threads",
@@ -216,6 +244,17 @@ impl SendValue {
 
     /// Materializes a [`SendValue`] onto a target VM's [`Heap`].
     pub fn into_value(self, heap: &mut Heap) -> Value {
+        let empty = HashMap::new();
+        self.into_value_with_types(heap, &empty)
+    }
+
+    /// Materializes a [`SendValue`] onto a target VM's [`Heap`], resolving struct [`TypeDef`]s
+    /// by name so `on Type { ... }` methods stay attached to transferred instances.
+    pub fn into_value_with_types(
+        self,
+        heap: &mut Heap,
+        type_lookup: &HashMap<String, ObjId>,
+    ) -> Value {
         match self {
             SendValue::Nil => Value::NIL,
             SendValue::Bool(b) => Value::bool(b),
@@ -224,32 +263,76 @@ impl SendValue {
             SendValue::Char(c) => Value::char(c),
             SendValue::Str(s) => heap.alloc_str(s),
             SendValue::List(xs) => {
-                let vs = xs.into_iter().map(|x| x.into_value(heap)).collect();
+                let vs = xs
+                    .into_iter()
+                    .map(|x| x.into_value_with_types(heap, type_lookup))
+                    .collect();
                 heap.alloc_val(HeapObj::List(vs))
             }
             SendValue::Tuple(xs) => {
-                let vs = xs.into_iter().map(|x| x.into_value(heap)).collect();
+                let vs = xs
+                    .into_iter()
+                    .map(|x| x.into_value_with_types(heap, type_lookup))
+                    .collect();
                 heap.alloc_val(HeapObj::Tuple(vs))
             }
             SendValue::Map(entries) => {
                 let vs = entries
                     .into_iter()
-                    .map(|(k, v)| (k.into_value(heap), v.into_value(heap)))
+                    .map(|(k, v)| {
+                        (
+                            k.into_value_with_types(heap, type_lookup),
+                            v.into_value_with_types(heap, type_lookup),
+                        )
+                    })
                     .collect();
                 heap.alloc_val(HeapObj::Map(vs))
             }
             SendValue::ResultOk(inner) => {
-                let v = inner.into_value(heap);
+                let v = inner.into_value_with_types(heap, type_lookup);
                 heap.alloc_val(HeapObj::ResultOk(v))
             }
             SendValue::ResultErr(inner) => {
-                let v = inner.into_value(heap);
+                let v = inner.into_value_with_types(heap, type_lookup);
                 heap.alloc_val(HeapObj::ResultErr(v))
             }
             SendValue::EnumVariant { tag, fields } => {
-                let fs = fields.into_iter().map(|f| f.into_value(heap)).collect();
+                let fs = fields
+                    .into_iter()
+                    .map(|f| f.into_value_with_types(heap, type_lookup))
+                    .collect();
                 heap.alloc_val(HeapObj::EnumVariant { tag, fields: fs })
             }
+            SendValue::Instance {
+                type_name,
+                field_names,
+                fields,
+            } => {
+                let type_id = if let Some(&tid) = type_lookup.get(&type_name) {
+                    tid
+                } else {
+                    let defaults = vec![None; field_names.len()];
+                    let td_val = heap.alloc_val(HeapObj::TypeDef {
+                        name: type_name,
+                        field_names,
+                        defaults,
+                        methods: HashMap::new(),
+                    });
+                    td_val.as_obj().unwrap()
+                };
+                let fs = fields
+                    .into_iter()
+                    .map(|f| f.into_value_with_types(heap, type_lookup))
+                    .collect();
+                heap.alloc_val(HeapObj::Instance {
+                    type_id,
+                    fields: fs,
+                })
+            }
+            SendValue::ClosureProto(proto_idx) => heap.alloc_val(HeapObj::Closure {
+                proto_idx,
+                upvalues: Vec::new(),
+            }),
             SendValue::Channel(ch) => heap.alloc_val(HeapObj::Channel(ch)),
         }
     }

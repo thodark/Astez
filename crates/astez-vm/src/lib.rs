@@ -340,4 +340,120 @@ print(body["ok"])
         let (_, out, _) = eval_and_capture(src);
         assert_eq!(out, vec!["200", "/api/ping", "true"]);
     }
+
+    #[test]
+    fn transfers_structs_methods_and_enums_across_spawn_threads() {
+        let src = r#"
+type BoxVal {
+    v: i64
+    tag: str = "default"
+}
+
+on BoxVal {
+    fn doubled(self) -> i64 = self.v * 2
+}
+
+enum Msg {
+    Data(i64)
+    Empty
+}
+
+fn make_box(n: i64) -> BoxVal = BoxVal(n, "worker")
+
+ch := chan()
+t := spawn(() -> {
+    cfg := #{ "ready": true }
+    ch.send(cfg["ready"])
+    mut b := make_box(21)
+    m := Msg.Data(b.doubled())
+    match m {
+        Msg.Data(x) => {
+            ch.send(BoxVal(x, "from_thread"))
+            x
+        }
+        Msg.Empty => 0
+    }
+})
+
+ready := ch.recv()
+received_box := ch.recv()
+joined := t.join()
+print("$ready|$(received_box.v)|$(received_box.doubled())|$(received_box.tag)|$joined")
+"#;
+        let (_, out, _) = eval_and_capture(src);
+        assert_eq!(out, vec!["true|42|84|from_thread|42"]);
+    }
+
+    #[test]
+    fn supports_stdlib_aliases_bom_nested_interp_and_multiline_spawn_with_maps() {
+        let src = "\u{FEFF}
+m := #{ \"k\": \"ok\" }
+print(\"a=$(m[\"k\"]) b=$(m[\\\"k\\\"])\")
+
+t1 := time.ms()
+t2 := time.now_ms()
+assert(t2 >= t1)
+
+assert(math.PI == math.pi)
+assert(math.pow(2.0, 3.0) == 8.0)
+assert(math.cos(0.0) == 1.0)
+
+// Verify multi-line spawn lambda containing `#{}` followed by `while`
+ch := chan()
+t := spawn(() -> {
+    meta := #{ \"worker\": 1 }
+    ch.send(meta[\"worker\"])
+    mut i := 0
+    while i < 3 {
+        i += 1
+    }
+    i
+})
+assert(ch.recv() == 1)
+assert(t.join() == 3)
+print(\"all_ok\")
+";
+        let (_, out, _) = eval_and_capture(src);
+        assert_eq!(out, vec!["a=ok b=ok", "all_ok"]);
+    }
+
+    #[test]
+    fn reproduces_ghostmonitor_imported_struct_in_spawn_and_os_exec_keys() {
+        let dir = std::env::temp_dir().join(format!(
+            "astez_spawn_mod_test_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("box.az"),
+            "pub type Box { v: i64 }\non Box { pub fn get(self) -> i64 = self.v }\npub fn make(v: i64) -> Box = Box(v)\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("main.az"),
+            r#"
+import box as b
+t := spawn(() -> {
+    x := b.make(42)
+    x.get()
+})
+print(t.join())
+"#,
+        )
+        .unwrap();
+
+        let mut sm = astez_diagnostics::SourceMap::new();
+        let loaded = astez_parser::load_project(&dir.join("main.az"), &mut sm);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(loaded.diagnostics.is_empty(), "{:?}", loaded.diagnostics);
+
+        let compiled = compile_program(&loaded.program);
+        assert!(compiled.diagnostics.is_empty(), "{:?}", compiled.diagnostics);
+
+        let mut vm = Vm::new();
+        vm.enable_output_capture();
+        vm.run_module(compiled.module).expect("imported struct in spawn failed");
+        assert_eq!(vm.take_captured_output(), vec!["42"]);
+    }
 }

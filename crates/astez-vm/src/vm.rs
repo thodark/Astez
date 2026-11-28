@@ -173,10 +173,17 @@ impl Vm {
             send_args.push(SendValue::from_value(&self.heap, a)?);
         }
 
-        // Snapshot global slots: transfer closures (by proto_idx) and SendValues (channels, ints, strings...)
+        // Snapshot global slots: transfer builtins, closures, TypeDefs (including mangled module
+        // struct constructors & methods), Enum namespaces, and SendValues cleanly across threads.
         enum GlobalSnap {
             KeepBuiltin,
             Closure(usize),
+            TypeDef {
+                name: String,
+                field_names: Vec<String>,
+                defaults: Vec<Option<SendValue>>,
+                methods: Vec<(String, usize)>,
+            },
             Val(SendValue),
             Uninit,
         }
@@ -192,6 +199,34 @@ impl Vm {
                     }
                     HeapObj::Closure { proto_idx, upvalues } if upvalues.is_empty() => {
                         global_snaps.push((name.clone(), GlobalSnap::Closure(*proto_idx)));
+                    }
+                    HeapObj::TypeDef {
+                        name: tname,
+                        field_names,
+                        defaults,
+                        methods,
+                    } => {
+                        let snap_defaults: Vec<Option<SendValue>> = defaults
+                            .iter()
+                            .map(|opt| opt.and_then(|d| SendValue::from_value(&self.heap, d).ok()))
+                            .collect();
+                        let mut snap_methods = Vec::with_capacity(methods.len());
+                        for (mname, &mval) in methods {
+                            if let Some(moid) = mval.as_obj() {
+                                if let HeapObj::Closure { proto_idx, .. } = self.heap.get(moid) {
+                                    snap_methods.push((mname.clone(), *proto_idx));
+                                }
+                            }
+                        }
+                        global_snaps.push((
+                            name.clone(),
+                            GlobalSnap::TypeDef {
+                                name: tname.clone(),
+                                field_names: field_names.clone(),
+                                defaults: snap_defaults,
+                                methods: snap_methods,
+                            },
+                        ));
                     }
                     HeapObj::Map(_)
                         if matches!(
@@ -234,6 +269,10 @@ impl Vm {
             child.global_names.clear();
             child.global_name_to_slot.clear();
 
+            // Pass 1: materialize builtins, closures, and TypeDefs (collect type_lookup first)
+            let mut type_lookup: HashMap<String, ObjId> = HashMap::new();
+            let mut deferred_vals: Vec<(usize, SendValue)> = Vec::new();
+
             for (slot_idx, (name, snap)) in global_snaps.into_iter().enumerate() {
                 let val = match snap {
                     GlobalSnap::KeepBuiltin => builtin_snapshot
@@ -244,7 +283,40 @@ impl Vm {
                         proto_idx: pidx,
                         upvalues: Vec::new(),
                     }),
-                    GlobalSnap::Val(sv) => sv.into_value(&mut child.heap),
+                    GlobalSnap::TypeDef {
+                        name: tname,
+                        field_names,
+                        defaults,
+                        methods,
+                    } => {
+                        let mat_defaults: Vec<Option<Value>> = defaults
+                            .into_iter()
+                            .map(|opt| opt.map(|sv| sv.into_value(&mut child.heap)))
+                            .collect();
+                        let mut mat_methods = HashMap::with_capacity(methods.len());
+                        for (mname, pidx) in methods {
+                            let clos = child.heap.alloc_val(HeapObj::Closure {
+                                proto_idx: pidx,
+                                upvalues: Vec::new(),
+                            });
+                            mat_methods.insert(mname, clos);
+                        }
+                        let td_val = child.heap.alloc_val(HeapObj::TypeDef {
+                            name: tname.clone(),
+                            field_names,
+                            defaults: mat_defaults,
+                            methods: mat_methods,
+                        });
+                        if let Some(tid) = td_val.as_obj() {
+                            type_lookup.insert(tname, tid);
+                            type_lookup.insert(name.clone(), tid);
+                        }
+                        td_val
+                    }
+                    GlobalSnap::Val(sv) => {
+                        deferred_vals.push((slot_idx, sv));
+                        Value::UNINIT
+                    }
                     GlobalSnap::Uninit => Value::UNINIT,
                 };
                 child.global_names.push(name.clone());
@@ -252,9 +324,14 @@ impl Vm {
                 child.global_name_to_slot.insert(name, slot_idx as u16);
             }
 
+            // Pass 2: materialize global SendValues with resolved TypeDef lookup
+            for (slot_idx, sv) in deferred_vals {
+                child.global_slots[slot_idx] = sv.into_value_with_types(&mut child.heap, &type_lookup);
+            }
+
             let mut child_upvals = Vec::with_capacity(send_upvals.len());
             for sv in send_upvals {
-                let v = sv.into_value(&mut child.heap);
+                let v = sv.into_value_with_types(&mut child.heap, &type_lookup);
                 let uid = UpvalId(child.upvalues.len());
                 child.upvalues.push(Upvalue::Closed(v));
                 child_upvals.push(uid);
@@ -266,14 +343,40 @@ impl Vm {
             });
             let c_args: Vec<Value> = send_args
                 .into_iter()
-                .map(|a| a.into_value(&mut child.heap))
+                .map(|a| a.into_value_with_types(&mut child.heap, &type_lookup))
                 .collect();
 
-            let result = child.call_value(clos, &c_args)?;
-            SendValue::from_value(&child.heap, result)
+            match child.call_value(clos, &c_args) {
+                Ok(result) => match SendValue::from_value(&child.heap, result) {
+                    Ok(sv) => Ok(sv),
+                    Err(err) => {
+                        eprintln!("[astez spawn error] {}", err);
+                        Err(err)
+                    }
+                },
+                Err(err) => {
+                    eprintln!("[astez spawn error] {}", err);
+                    Err(err)
+                }
+            }
         });
 
         Ok(TaskHandle::new(join))
+    }
+
+    /// Materializes a [`SendValue`] onto this VM's heap while reattaching live `TypeDef`
+    /// descriptors so transferred struct instances preserve their `on` methods.
+    pub fn materialize_send_value(&mut self, sv: SendValue) -> Value {
+        let mut type_lookup = HashMap::new();
+        for (idx, &v) in self.global_slots.iter().enumerate() {
+            if let Some(oid) = v.as_obj() {
+                if let HeapObj::TypeDef { name, .. } = self.heap.get(oid) {
+                    type_lookup.insert(name.clone(), oid);
+                    type_lookup.insert(self.global_names[idx].clone(), oid);
+                }
+            }
+        }
+        sv.into_value_with_types(&mut self.heap, &type_lookup)
     }
 
     /// Runs a cycle-safe Mark-Sweep garbage collection pass using all live VM roots
