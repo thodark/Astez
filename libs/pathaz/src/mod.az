@@ -1,0 +1,156 @@
+// pathaz — Path manipulation & URL percent-encoding/decoding
+
+pub fn is_abs_path(p: str) -> bool {
+    if p.byte_len == 0 { return false }
+    b0 := p.byte_at(0)
+    if b0 == 47 or b0 == 92 { return true }
+    if p.byte_len >= 3 and p.byte_at(1) == 58 and (p.byte_at(2) == 47 or p.byte_at(2) == 92) {
+        return true
+    }
+    false
+}
+
+pub fn path_normalize(p: str) -> str {
+    norm_slash := p.replace("\\", "/")
+    is_abs := norm_slash.starts_with("/")
+    parts := norm_slash.split("/")
+    stack: List<str> := []
+    mut drive := ""
+    for i in 0..parts.len {
+        seg := parts[i]
+        if i == 0 and seg.byte_len == 2 and seg.byte_at(1) == 58 {
+            drive = seg
+            continue
+        }
+        if seg == "" or seg == "." { continue }
+        if seg == ".." {
+            if stack.len > 0 and stack[stack.len - 1] != ".." {
+                stack.pop()
+            } elif not is_abs and drive == "" {
+                stack.push("..")
+            }
+        } else {
+            stack.push(seg)
+        }
+    }
+    mut out := ""
+    if drive != "" {
+        out = drive + "/"
+    } elif is_abs {
+        out = "/"
+    }
+    for i in 0..stack.len {
+        if i > 0 { out = out + "/" }
+        out = out + stack[i]
+    }
+    if out == "" { return "." }
+    out
+}
+
+pub fn path_join(a: str, b: str) -> str {
+    if a == "" { return path_normalize(b) }
+    if b == "" { return path_normalize(a) }
+    if is_abs_path(b) { return path_normalize(b) }
+    path_normalize(a + "/" + b)
+}
+
+fn last_slash(p: str) -> i64 {
+    mut i := p.byte_len - 1
+    while i >= 0 {
+        b := p.byte_at(i)
+        if b == 47 or b == 92 { return i }
+        i -= 1
+    }
+    -1
+}
+
+pub fn path_basename(p: str) -> str {
+    idx := last_slash(p)
+    if idx < 0 { return p }
+    p.slice(idx + 1, p.byte_len)
+}
+
+pub fn path_dirname(p: str) -> str {
+    idx := last_slash(p)
+    if idx < 0 { return "." }
+    if idx == 0 { return "/" }
+    p.slice(0, idx)
+}
+
+pub fn path_ext(p: str) -> str {
+    base := path_basename(p)
+    mut i := base.byte_len - 1
+    while i > 0 {
+        if base.byte_at(i) == 46 {
+            return base.slice(i + 1, base.byte_len)
+        }
+        i -= 1
+    }
+    ""
+}
+
+pub fn path_stem(p: str) -> str {
+    base := path_basename(p)
+    mut i := base.byte_len - 1
+    while i > 0 {
+        if base.byte_at(i) == 46 {
+            return base.slice(0, i)
+        }
+        i -= 1
+    }
+    base
+}
+
+fn hex_char(n: i64) -> i64 = if n < 10 { 48 + n } else { 55 + n }
+
+fn unhex(b: i64) -> i64 {
+    if b >= 48 and b <= 57 { return b - 48 }
+    if b >= 65 and b <= 70 { return b - 55 }
+    if b >= 97 and b <= 102 { return b - 87 }
+    -1
+}
+
+pub fn url_encode(s: str) -> str {
+    buf: List<u8> := []
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        unreserved := (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 45 or b == 95 or b == 46 or b == 126
+        if unreserved {
+            buf.push(b)
+        } elif b == 32 {
+            buf.push(37)
+            buf.push(50)
+            buf.push(48)
+        } else {
+            buf.push(37)
+            buf.push(hex_char((b >> 4) & 15))
+            buf.push(hex_char(b & 15))
+        }
+    }
+    bytes_to_str(buf)
+}
+
+pub fn url_decode(s: str) -> str {
+    buf: List<u8> := []
+    n := s.byte_len
+    mut i: i64 := 0
+    while i < n {
+        b := s.byte_at(i)
+        if b == 37 and i + 2 < n {
+            hi := unhex(s.byte_at(i + 1))
+            lo := unhex(s.byte_at(i + 2))
+            if hi >= 0 and lo >= 0 {
+                buf.push((hi << 4) | lo)
+                i += 3
+                continue
+            }
+        } elif b == 43 {
+            buf.push(32)
+            i += 1
+            continue
+        }
+        buf.push(b)
+        i += 1
+    }
+    bytes_to_str(buf)
+}

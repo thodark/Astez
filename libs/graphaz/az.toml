@@ -1,0 +1,6 @@
+[package]
+name = "graphaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Graph algorithms: BFS, DFS, Dijkstra shortest paths, topological sort, cycle detection & Kruskal MST for Astez"

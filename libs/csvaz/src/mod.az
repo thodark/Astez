@@ -1,0 +1,104 @@
+// csvaz — RFC-4180 CSV / TSV parser, encoder & column extractor
+
+pub type CsvRow {
+    pub fields: List<str>
+}
+
+pub fn parse_csv_line(line: str, delim_byte: i64 = 44) -> List<str> {
+    out: List<str> := []
+    n := line.byte_len
+    mut i: i64 := 0
+    buf: List<u8> := []
+    mut in_quotes := false
+    while i < n {
+        b := line.byte_at(i)
+        if in_quotes {
+            if b == 34 {
+                if i + 1 < n and line.byte_at(i + 1) == 34 {
+                    buf.push(34)
+                    i += 2
+                    continue
+                }
+                in_quotes = false
+            } else {
+                buf.push(b)
+            }
+        } else {
+            if b == 34 and buf.len == 0 {
+                in_quotes = true
+            } elif b == delim_byte {
+                out.push(bytes_to_str(buf))
+                buf.clear()
+            } elif b != 13 {
+                buf.push(b)
+            }
+        }
+        i += 1
+    }
+    out.push(bytes_to_str(buf))
+    out
+}
+
+pub fn parse_csv(text: str) -> List<CsvRow> {
+    rows: List<CsvRow> := []
+    lines := text.split("\n")
+    for raw in lines {
+        trimmed := raw.trim()
+        if trimmed.byte_len == 0 { continue }
+        rows.push(CsvRow(parse_csv_line(raw, 44)))
+    }
+    rows
+}
+
+pub fn parse_tsv(text: str) -> List<CsvRow> {
+    rows: List<CsvRow> := []
+    lines := text.split("\n")
+    for raw in lines {
+        trimmed := raw.trim()
+        if trimmed.byte_len == 0 { continue }
+        rows.push(CsvRow(parse_csv_line(raw, 9)))
+    }
+    rows
+}
+
+pub fn encode_csv_row(fields: List<str>) -> str {
+    buf: List<u8> := []
+    for idx in 0..fields.len {
+        if idx > 0 { buf.push(44) }
+        f := fields[idx]
+        mut needs_q := false
+        for j in 0..f.byte_len {
+            b := f.byte_at(j)
+            if b == 44 or b == 34 or b == 10 or b == 13 {
+                needs_q = true
+                break
+            }
+        }
+        if needs_q {
+            buf.push(34)
+            for j in 0..f.byte_len {
+                b := f.byte_at(j)
+                if b == 34 { buf.push(34) }
+                buf.push(b)
+            }
+            buf.push(34)
+        } else {
+            for j in 0..f.byte_len {
+                buf.push(f.byte_at(j))
+            }
+        }
+    }
+    bytes_to_str(buf)
+}
+
+pub fn csv_column(rows: List<CsvRow>, col_idx: i64) -> List<str> {
+    col: List<str> := []
+    for r in rows {
+        if col_idx >= 0 and col_idx < r.fields.len {
+            col.push(r.fields[col_idx])
+        } else {
+            col.push("")
+        }
+    }
+    col
+}

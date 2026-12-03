@@ -99,12 +99,6 @@ impl FnState {
         self.proto.add_constant(c)
     }
 
-    fn add_const_u8(&mut self, c: Constant) -> u8 {
-        let idx = self.proto.add_constant(c);
-        assert!(idx <= u8::MAX as u16, "constant index exceeds u8 operand");
-        idx as u8
-    }
-
     fn current_pc(&self) -> usize {
         self.proto.code.len()
     }
@@ -348,6 +342,37 @@ impl Compiler {
         }
     }
 
+    fn emit_named_abc(
+        &mut self,
+        short_op: OpCode,
+        reg_op: OpCode,
+        a: u8,
+        other: u8,
+        name_in_b: bool,
+        name: String,
+    ) {
+        let k = self.cur_mut().add_const(Constant::Str(name));
+        if let Ok(k8) = u8::try_from(k) {
+            let instr = if name_in_b {
+                Instr::abc(short_op, a, k8, other)
+            } else {
+                Instr::abc(short_op, a, other, k8)
+            };
+            self.cur_mut().emit(instr);
+        } else {
+            let saved = self.cur().next_reg;
+            let r_k = self.cur_mut().alloc_reg();
+            self.cur_mut().emit(Instr::abx(OpCode::LoadConst, r_k, k));
+            let instr = if name_in_b {
+                Instr::abc(reg_op, a, r_k, other)
+            } else {
+                Instr::abc(reg_op, a, other, r_k)
+            };
+            self.cur_mut().emit(instr);
+            self.cur_mut().next_reg = saved;
+        }
+    }
+
     fn compile_stmt(&mut self, stmt: &Stmt) {
         let saved_reg = self.cur().next_reg;
         match &stmt.kind {
@@ -444,11 +469,14 @@ impl Compiler {
                         let r_fn = self.cur_mut().alloc_reg();
                         let k_proto = self.cur_mut().add_const(Constant::Proto(proto_idx));
                         self.cur_mut().emit(Instr::abx(OpCode::Closure, r_fn, k_proto));
-                        let k_mname = self
-                            .cur_mut()
-                            .add_const_u8(Constant::Str(name.name.clone()));
-                        self.cur_mut()
-                            .emit(Instr::abc(OpCode::BindMethod, r_type, k_mname, r_fn));
+                        self.emit_named_abc(
+                            OpCode::BindMethod,
+                            OpCode::BindMethodReg,
+                            r_type,
+                            r_fn,
+                            true,
+                            name.name.clone(),
+                        );
                         self.cur_mut().next_reg = r_type + 1;
                     }
                 }
@@ -471,9 +499,14 @@ impl Compiler {
 
                     let full_tag = format!("{}.{}", name.name, variant.name.name);
                     if variant.fields.is_empty() {
-                        let k_tag = self.cur_mut().add_const_u8(Constant::Str(full_tag));
-                        self.cur_mut()
-                            .emit(Instr::abc(OpCode::MakeEnum, v_reg, k_tag, 0));
+                        self.emit_named_abc(
+                            OpCode::MakeEnum,
+                            OpCode::MakeEnumReg,
+                            v_reg,
+                            0,
+                            true,
+                            full_tag,
+                        );
                     } else {
                         let arity = variant.fields.len() as u8;
                         let mut ctor = FnState::new(full_tag.clone(), false);
@@ -483,7 +516,8 @@ impl Compiler {
                         for idx in (0..arity).rev() {
                             ctor.emit(Instr::abc(OpCode::Move, idx + 1, idx, 0));
                         }
-                        let k_tag = ctor.add_const_u8(Constant::Str(full_tag));
+                        let k_tag = u8::try_from(ctor.add_const(Constant::Str(full_tag)))
+                            .expect("fresh enum ctor constant fits in u8");
                         ctor.emit(Instr::abc(OpCode::MakeEnum, 0, k_tag, arity));
                         ctor.emit(Instr::abc(OpCode::Return, 0, 0, 0));
                         let proto_idx = self.protos.len();
@@ -926,10 +960,15 @@ impl Compiler {
                     .map(|p| p.name.as_str())
                     .collect::<Vec<_>>()
                     .join(".");
-                let k_tag = self.cur_mut().add_const_u8(Constant::Str(tag));
                 let r_ok = self.cur_mut().alloc_reg();
-                self.cur_mut()
-                    .emit(Instr::abc(OpCode::MatchVariant, r_ok, r_subj, k_tag));
+                self.emit_named_abc(
+                    OpCode::MatchVariant,
+                    OpCode::MatchVariantReg,
+                    r_ok,
+                    r_subj,
+                    false,
+                    tag,
+                );
                 fails.push(self.cur_mut().emit_jmp(OpCode::JmpIfFalse, r_ok));
 
                 for (idx, sub_pat) in fields.iter().enumerate() {
@@ -1090,20 +1129,31 @@ impl Compiler {
             }
             ExprKind::Field { object, field } => {
                 let r_obj = self.compile_operand(object);
-                let k_field = self.cur_mut().add_const_u8(Constant::Str(field.name.clone()));
                 let r_val = self.cur_mut().alloc_reg();
                 if let Some(bin_op) = compound_op {
                     let r_old = self.cur_mut().alloc_reg();
-                    self.cur_mut()
-                        .emit(Instr::abc(OpCode::GetField, r_old, r_obj, k_field));
+                    self.emit_named_abc(
+                        OpCode::GetField,
+                        OpCode::GetFieldReg,
+                        r_old,
+                        r_obj,
+                        false,
+                        field.name.clone(),
+                    );
                     let r_rhs = self.compile_operand(value);
                     self.cur_mut()
                         .emit(Instr::abc(bin_op, r_val, r_old, r_rhs));
                 } else {
                     self.compile_expr(value, r_val);
                 }
-                self.cur_mut()
-                    .emit(Instr::abc(OpCode::SetField, r_obj, k_field, r_val));
+                self.emit_named_abc(
+                    OpCode::SetField,
+                    OpCode::SetFieldReg,
+                    r_obj,
+                    r_val,
+                    true,
+                    field.name.clone(),
+                );
             }
             ExprKind::Index { object, index } => {
                 let r_obj = self.compile_operand(object);
@@ -1345,15 +1395,25 @@ impl Compiler {
             }
             ExprKind::Field { object, field } => {
                 let r_obj = self.compile_operand(object);
-                let k = self.cur_mut().add_const_u8(Constant::Str(field.name.clone()));
-                self.cur_mut()
-                    .emit(Instr::abc(OpCode::GetField, dst, r_obj, k));
+                self.emit_named_abc(
+                    OpCode::GetField,
+                    OpCode::GetFieldReg,
+                    dst,
+                    r_obj,
+                    false,
+                    field.name.clone(),
+                );
             }
             ExprKind::OptionalField { object, field } => {
                 let r_obj = self.compile_operand(object);
-                let k = self.cur_mut().add_const_u8(Constant::Str(field.name.clone()));
-                self.cur_mut()
-                    .emit(Instr::abc(OpCode::GetOptField, dst, r_obj, k));
+                self.emit_named_abc(
+                    OpCode::GetOptField,
+                    OpCode::GetOptFieldReg,
+                    dst,
+                    r_obj,
+                    false,
+                    field.name.clone(),
+                );
             }
             ExprKind::Index { object, index } => {
                 let r_obj = self.compile_operand(object);

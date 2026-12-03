@@ -1,0 +1,37 @@
+from dsaz import MinHeap, make_min_heap, RingBuf, make_ring_buf, Dsu, make_dsu, FenwickTree, make_fenwick, BitSet, make_bitset
+
+fn test_data_structures() {
+    mut h := make_min_heap()
+    h.push_val(30)
+    h.push_val(10)
+    h.push_val(20)
+    h.push_val(5)
+    assert(h.size() == 4 and h.peek_min() == 5, "heap peek")
+    assert(h.pop_min() == 5 and h.pop_min() == 10 and h.pop_min() == 20 and h.pop_min() == 30, "heap sorted pop")
+
+    mut rb := make_ring_buf(3)
+    assert(rb.push_item(1) and rb.push_item(2) and rb.push_item(3), "ring push")
+    assert(rb.is_full() and not rb.push_item(4), "ring full")
+    assert(rb.pop_item() == 1 and rb.push_item(4) and rb.pop_item() == 2, "ring wrap")
+
+    mut dsu := make_dsu(5)
+    assert(dsu.component_count() == 5, "initial 5 groups")
+    dsu.union_sets(0, 1)
+    dsu.union_sets(1, 2)
+    assert(dsu.connected(0, 2) and not dsu.connected(0, 3), "dsu connected")
+    assert(dsu.component_count() == 3, "3 groups after 2 unions")
+
+    mut fw := make_fenwick(6)
+    fw.add_at(0, 3)
+    fw.add_at(2, 5)
+    fw.add_at(4, 7)
+    assert(fw.prefix_sum(4) == 15 and fw.range_sum(1, 3) == 5, "fenwick prefix/range")
+
+    mut bs := make_bitset(128)
+    bs.set_bit(3)
+    bs.set_bit(70)
+    bs.set_bit(120)
+    assert(bs.test_bit(70) and not bs.test_bit(71), "bitset test")
+    bs.clear_bit(3)
+    assert(bs.popcount() == 2, "bitset popcount")
+}

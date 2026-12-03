@@ -1,0 +1,186 @@
+// textalg — KMP substring search, Levenshtein edit distance, LCS, Jaccard & word frequency
+
+pub fn kmp_search(text: str, pattern: str) -> List<i64> {
+    hits: List<i64> := []
+    n := text.byte_len
+    m := pattern.byte_len
+    if m == 0 or n < m { return hits }
+    lps: List<i64> := []
+    for _ in 0..m { lps.push(0) }
+    mut len_pre: i64 := 0
+    mut i: i64 := 1
+    while i < m {
+        if pattern.byte_at(i) == pattern.byte_at(len_pre) {
+            len_pre += 1
+            lps[i] = len_pre
+            i += 1
+        } elif len_pre != 0 {
+            len_pre = lps[len_pre - 1]
+        } else {
+            lps[i] = 0
+            i += 1
+        }
+    }
+
+    mut ti: i64 := 0
+    mut pi: i64 := 0
+    while ti < n {
+        if text.byte_at(ti) == pattern.byte_at(pi) {
+            ti += 1
+            pi += 1
+            if pi == m {
+                hits.push(ti - m)
+                pi = lps[pi - 1]
+            }
+        } elif pi != 0 {
+            pi = lps[pi - 1]
+        } else {
+            ti += 1
+        }
+    }
+    hits
+}
+
+pub fn kmp_find_first(text: str, pattern: str) -> i64 {
+    hits := kmp_search(text, pattern)
+    if hits.len == 0 { return -1 }
+    hits[0]
+}
+
+pub fn levenshtein(a: str, b: str) -> i64 {
+    n := a.byte_len
+    m := b.byte_len
+    if n == 0 { return m }
+    if m == 0 { return n }
+    prev: List<i64> := []
+    curr: List<i64> := []
+    for j in 0..=m {
+        prev.push(j)
+        curr.push(0)
+    }
+    for i in 1..=n {
+        curr[0] = i
+        ab := a.byte_at(i - 1)
+        for j in 1..=m {
+            cost := if ab == b.byte_at(j - 1) { 0 } else { 1 }
+            del := prev[j] + 1
+            ins := curr[j - 1] + 1
+            sub := prev[j - 1] + cost
+            mut best := del
+            if ins < best { best = ins }
+            if sub < best { best = sub }
+            curr[j] = best
+        }
+        for j in 0..=m { prev[j] = curr[j] }
+    }
+    prev[m]
+}
+
+pub fn lcs_len(a: str, b: str) -> i64 {
+    n := a.byte_len
+    m := b.byte_len
+    if n == 0 or m == 0 { return 0 }
+    prev: List<i64> := []
+    curr: List<i64> := []
+    for _ in 0..=m {
+        prev.push(0)
+        curr.push(0)
+    }
+    for i in 1..=n {
+        ab := a.byte_at(i - 1)
+        for j in 1..=m {
+            if ab == b.byte_at(j - 1) {
+                curr[j] = prev[j - 1] + 1
+            } else {
+                curr[j] = if prev[j] > curr[j - 1] { prev[j] } else { curr[j - 1] }
+            }
+        }
+        for j in 0..=m { prev[j] = curr[j] }
+    }
+    prev[m]
+}
+
+pub fn jaccard_bigrams(a: str, b: str) -> f64 {
+    la := a.byte_len
+    lb := b.byte_len
+    if la < 2 and lb < 2 {
+        return if a == b { 1.0 } else { 0.0 }
+    }
+    if la < 2 or lb < 2 { return 0.0 }
+    sa: Map<i64, i64> := #{}
+    sb: Map<i64, i64> := #{}
+    for i in 0..(la - 1) {
+        key := (a.byte_at(i) << 8) | a.byte_at(i + 1)
+        sa[key] = 1
+    }
+    for i in 0..(lb - 1) {
+        key := (b.byte_at(i) << 8) | b.byte_at(i + 1)
+        sb[key] = 1
+    }
+    mut inter: i64 := 0
+    for k in sa.keys() {
+        if sb.has(k) { inter += 1 }
+    }
+    union_sz := sa.len + sb.len - inter
+    if union_sz == 0 { return 1.0 }
+    float(inter) / float(union_sz)
+}
+
+pub fn rle_str_encode(s: str) -> str {
+    n := s.byte_len
+    if n == 0 { return "" }
+    mut out := ""
+    mut i: i64 := 0
+    while i < n {
+        b := s.byte_at(i)
+        mut run: i64 := 1
+        while i + run < n and s.byte_at(i + run) == b {
+            run += 1
+        }
+        out = out + str(run) + chr(b)
+        i += run
+    }
+    out
+}
+
+pub fn rle_str_decode(s: str) -> str {
+    n := s.byte_len
+    buf: List<u8> := []
+    mut i: i64 := 0
+    while i < n {
+        mut cnt: i64 := 0
+        while i < n and s.byte_at(i) >= 48 and s.byte_at(i) <= 57 {
+            cnt = cnt * 10 + (s.byte_at(i) - 48)
+            i += 1
+        }
+        if i < n {
+            ch := s.byte_at(i)
+            for _ in 0..cnt { buf.push(ch) }
+            i += 1
+        }
+    }
+    bytes_to_str(buf)
+}
+
+pub fn word_freq(text: str) -> Map<str, i64> {
+    counts: Map<str, i64> := #{}
+    n := text.byte_len
+    mut start: i64 := -1
+    for i in 0..=n {
+        mut is_sep := true
+        if i < n {
+            b := text.byte_at(i)
+            is_sep = b == 32 or b == 10 or b == 13 or b == 9 or b == 44 or b == 46
+        }
+        if is_sep {
+            if start >= 0 {
+                w := text.slice(start, i).lower()
+                counts[w] = counts.get(w, 0) + 1
+                start = -1
+            }
+        } elif start < 0 {
+            start = i
+        }
+    }
+    counts
+}

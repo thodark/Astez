@@ -1,0 +1,6 @@
+[package]
+name = "hashaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Non-cryptographic hashes (FNV-1a, DJB2, Adler32, IEEE CRC-32, SplitMix64) & BloomFilter for Astez"

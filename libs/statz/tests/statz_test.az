@@ -1,0 +1,29 @@
+from statz import LinReg, mean, variance, std_dev, median, quantile, iqr, min_val, max_val, z_scores, covariance, pearson_corr, linear_regression, welch_t_stat, chi_square_stat, normal_pdf, erf_approx, normal_cdf
+
+fn test_statz_all() {
+    xs := [10.0, 20.0, 30.0, 40.0, 50.0]
+    assert(mean(xs) == 30.0, "mean")
+    assert(median(xs) == 30.0, "median")
+    assert(iqr(xs) == 20.0, "IQR")
+    assert(min_val(xs) == 10.0 and max_val(xs) == 50.0, "min/max")
+    assert(variance(xs, true) == 250.0, "sample variance")
+    assert(std_dev(xs, false) > 14.14 and std_dev(xs, false) < 14.15, "pop std_dev")
+    zs := z_scores(xs)
+    assert(zs[2] == 0.0, "center z-score = 0")
+
+    ys := [3.0, 5.0, 7.0, 9.0, 11.0]
+    assert(pearson_corr(xs, ys) > 0.9999, "perfect linear correlation")
+    assert(covariance(xs, ys, true) == 50.0, "covariance")
+    lr := linear_regression(xs, ys)
+    assert(lr.slope > 0.199 and lr.slope < 0.201, "slope 0.2")
+    assert(lr.intercept > 0.999 and lr.intercept < 1.001, "intercept 1.0")
+    assert(lr.r2 > 0.9999, "R^2 = 1")
+
+    t := welch_t_stat([10.0, 12.0, 14.0], [2.0, 4.0, 6.0])
+    assert(t > 4.0, "Welch t-stat")
+    assert(chi_square_stat([10.0, 10.0], [10.0, 10.0]) == 0.0, "chi2 = 0")
+    assert(normal_pdf(0.0) > 0.398 and normal_pdf(0.0) < 0.400, "N(0,1) pdf(0)")
+    assert(erf_approx(0.0) < 1e-6 and erf_approx(0.0) > -1e-6, "erf(0)")
+    assert(normal_cdf(0.0) > 0.499 and normal_cdf(0.0) < 0.501, "Phi(0)=0.5")
+    assert(normal_cdf(1.96) > 0.974 and normal_cdf(1.96) < 0.976, "Phi(1.96)~0.975")
+}

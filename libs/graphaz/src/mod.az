@@ -1,0 +1,175 @@
+// graphaz — Directed & undirected graph algorithms (BFS, DFS, Dijkstra, Toposort, Cycle, Kruskal MST)
+
+pub type Graph {
+    pub n: i64
+    pub from_u: List<i64>
+    pub to_v: List<i64>
+    pub weight: List<i64>
+}
+
+pub fn make_graph(n: i64) -> Graph {
+    u: List<i64> := []
+    v: List<i64> := []
+    w: List<i64> := []
+    Graph(n, u, v, w)
+}
+
+on Graph {
+    pub fn add_edge(mut self, u: i64, v: i64, w: i64 = 1) -> void {
+        self.from_u.push(u)
+        self.to_v.push(v)
+        self.weight.push(w)
+    }
+
+    pub fn add_undirected(mut self, u: i64, v: i64, w: i64 = 1) -> void {
+        self.from_u.push(u)
+        self.to_v.push(v)
+        self.weight.push(w)
+        self.from_u.push(v)
+        self.to_v.push(u)
+        self.weight.push(w)
+    }
+}
+
+pub fn bfs_distances(g: Graph, src: i64) -> List<i64> {
+    dist: List<i64> := []
+    for _ in 0..g.n { dist.push(-1) }
+    if src < 0 or src >= g.n { return dist }
+    dist[src] = 0
+    q: List<i64> := [src]
+    mut head: i64 := 0
+    m := g.from_u.len
+    while head < q.len {
+        u := q[head]
+        head += 1
+        for e in 0..m {
+            if g.from_u[e] == u {
+                v := g.to_v[e]
+                if dist[v] == -1 {
+                    dist[v] = dist[u] + 1
+                    q.push(v)
+                }
+            }
+        }
+    }
+    dist
+}
+
+pub fn dfs_order(g: Graph, src: i64) -> List<i64> {
+    order: List<i64> := []
+    if src < 0 or src >= g.n { return order }
+    vis: List<i64> := []
+    for _ in 0..g.n { vis.push(0) }
+    stk: List<i64> := [src]
+    m := g.from_u.len
+    while stk.len > 0 {
+        u := stk.pop()
+        if vis[u] == 1 { continue }
+        vis[u] = 1
+        order.push(u)
+        mut e := m - 1
+        while e >= 0 {
+            if g.from_u[e] == u {
+                v := g.to_v[e]
+                if vis[v] == 0 { stk.push(v) }
+            }
+            e -= 1
+        }
+    }
+    order
+}
+
+pub fn dijkstra(g: Graph, src: i64) -> List<i64> {
+    inf: i64 := 1000000000000
+    dist: List<i64> := []
+    used: List<i64> := []
+    for _ in 0..g.n {
+        dist.push(inf)
+        used.push(0)
+    }
+    if src < 0 or src >= g.n { return dist }
+    dist[src] = 0
+    m := g.from_u.len
+    for _ in 0..g.n {
+        mut u: i64 := -1
+        mut best := inf
+        for i in 0..g.n {
+            if used[i] == 0 and dist[i] < best {
+                best = dist[i]
+                u = i
+            }
+        }
+        if u == -1 { break }
+        used[u] = 1
+        for e in 0..m {
+            if g.from_u[e] == u {
+                v := g.to_v[e]
+                nd := dist[u] + g.weight[e]
+                if nd < dist[v] { dist[v] = nd }
+            }
+        }
+    }
+    for i in 0..g.n {
+        if dist[i] >= inf { dist[i] = -1 }
+    }
+    dist
+}
+
+pub fn toposort(g: Graph) -> List<i64> {
+    indeg: List<i64> := []
+    for _ in 0..g.n { indeg.push(0) }
+    m := g.from_u.len
+    for e in 0..m {
+        v := g.to_v[e]
+        indeg[v] = indeg[v] + 1
+    }
+    q: List<i64> := []
+    for i in 0..g.n {
+        if indeg[i] == 0 { q.push(i) }
+    }
+    order: List<i64> := []
+    mut head: i64 := 0
+    while head < q.len {
+        u := q[head]
+        head += 1
+        order.push(u)
+        for e in 0..m {
+            if g.from_u[e] == u {
+                v := g.to_v[e]
+                indeg[v] = indeg[v] - 1
+                if indeg[v] == 0 { q.push(v) }
+            }
+        }
+    }
+    order
+}
+
+pub fn has_cycle_directed(g: Graph) -> bool = toposort(g).len < g.n
+
+pub fn kruskal_mst_weight(g: Graph) -> i64 {
+    m := g.from_u.len
+    eidx: List<i64> := []
+    for i in 0..m { eidx.push(i) }
+    // Sort edge indices by weight
+    for i in 0..m {
+        mut best := i
+        for j in (i + 1)..m {
+            if g.weight[eidx[j]] < g.weight[eidx[best]] { best = j }
+        }
+        tmp := eidx[i]; eidx[i] = eidx[best]; eidx[best] = tmp
+    }
+    parent: List<i64> := []
+    for i in 0..g.n { parent.push(i) }
+    mut total_w: i64 := 0
+    for idx in eidx {
+        mut u := g.from_u[idx]
+        while parent[u] != u { u = parent[u] }
+        mut v := g.to_v[idx]
+        while parent[v] != v { v = parent[v] }
+        if u != v {
+            parent[v] = u
+            total_w += g.weight[idx]
+        }
+    }
+    total_w
+}

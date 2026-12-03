@@ -1,0 +1,24 @@
+from chemaz import atomic_weight, molar_mass, atom_count, ideal_gas_pressure, ph_from_h, henderson_hasselbalch, dilution_vol, lipinski_pass, arrhenius_rate
+
+fn test_molar_mass_and_atoms() {
+    h2o := molar_mass("H2O")
+    assert(h2o > 18.01 and h2o < 18.02, "H2O molar mass")
+    glucose := molar_mass("C6H12O6")
+    assert(glucose > 180.15 and glucose < 180.16, "glucose molar mass")
+    caoh2 := molar_mass("Ca(OH)2")
+    assert(caoh2 > 74.09 and caoh2 < 74.10, "Ca(OH)2 with parentheses")
+    assert(atom_count("Ca(OH)2", "H") == 2, "2 hydrogens in Ca(OH)2")
+    assert(atom_count("C8H10N4O2", "N") == 4, "4 nitrogens in caffeine")
+    assert(atomic_weight("Fe") > 55.8 and atomic_weight("Fe") < 55.9, "iron weight")
+}
+
+fn test_chem_equations_and_lipinski() {
+    assert(ph_from_h(0.001) > 2.99 and ph_from_h(0.001) < 3.01, "pH 3")
+    assert(henderson_hasselbalch(4.76, 0.1, 0.1) > 4.75 and henderson_hasselbalch(4.76, 0.1, 0.1) < 4.77, "buffer pH=pKa")
+    assert(dilution_vol(10.0, 2.0, 50.0) == 10.0, "C1V1=C2V2")
+    p := ideal_gas_pressure(1.0, 273.15, 22.414)
+    assert(p > 0.99 and p < 1.01, "1 atm at STP")
+    assert(lipinski_pass(180.16, 1.2, 1, 4), "aspirin passes Lipinski")
+    assert(not lipinski_pass(750.0, 6.2, 7, 14), "large lipophilic fails Lipinski")
+    assert(arrhenius_rate(1000.0, 0.0, 300.0) == 1000.0, "Ea=0 -> k=A")
+}

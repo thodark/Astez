@@ -1,0 +1,6 @@
+[package]
+name = "statz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Descriptive statistics, quantiles, Pearson correlation, OLS regression, t-test, chi-square & normal CDF for Astez"

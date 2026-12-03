@@ -23,9 +23,14 @@ fn main() -> ExitCode {
     let mut perf_audit = false;
     let mut release = false;
     let mut keep_c = false;
+    let mut native_cpu = false;
+    let mut is_lib = false;
     let mut fmt_check = false;
     let mut fmt_stdout = false;
     let mut output_override: Option<PathBuf> = None;
+    let mut link_libs: Vec<String> = Vec::new();
+    let mut lib_dirs: Vec<PathBuf> = Vec::new();
+    let mut cc_override: Option<String> = None;
     let mut args = Vec::new();
 
     let mut i = 0;
@@ -36,8 +41,37 @@ fn main() -> ExitCode {
             "--perf" => perf_audit = true,
             "--release" => release = true,
             "--keep-c" => keep_c = true,
+            "--native-cpu" => native_cpu = true,
+            "--lib" => is_lib = true,
             "--check" => fmt_check = true,
             "--stdout" => fmt_stdout = true,
+            "-l" | "--link" => {
+                if let Some(val) = raw_args.get(i + 1) {
+                    link_libs.push(val.clone());
+                    i += 1;
+                } else {
+                    eprintln!("error: missing library name after `-l`");
+                    return ExitCode::FAILURE;
+                }
+            }
+            "-L" | "--lib-dir" => {
+                if let Some(val) = raw_args.get(i + 1) {
+                    lib_dirs.push(PathBuf::from(val));
+                    i += 1;
+                } else {
+                    eprintln!("error: missing directory path after `-L`");
+                    return ExitCode::FAILURE;
+                }
+            }
+            "--cc" => {
+                if let Some(val) = raw_args.get(i + 1) {
+                    cc_override = Some(val.clone());
+                    i += 1;
+                } else {
+                    eprintln!("error: missing compiler path after `--cc`");
+                    return ExitCode::FAILURE;
+                }
+            }
             "-o" | "--output" => {
                 if let Some(val) = raw_args.get(i + 1) {
                     output_override = Some(PathBuf::from(val));
@@ -85,10 +119,10 @@ fn main() -> ExitCode {
         },
         "new" => {
             let Some(name) = args.get(1) else {
-                eprintln!("error: missing project name\nusage: vyloz new <project_name>");
+                eprintln!("error: missing project name\nusage: vyloz new [--lib] <project_name>");
                 return ExitCode::FAILURE;
             };
-            cmd_new(name)
+            cmd_new(name, is_lib)
         }
         "fmt" => {
             let Some(path) = args.get(1) else {
@@ -136,7 +170,17 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             };
-            cmd_build(&path, release, keep_c, output_override, use_color)
+            cmd_build(
+                &path,
+                release,
+                keep_c,
+                native_cpu,
+                output_override,
+                link_libs,
+                lib_dirs,
+                cc_override,
+                use_color,
+            )
         }
         "check" => {
             let path = match args.get(1).cloned().or_else(manifest_entry) {
@@ -187,7 +231,7 @@ COMMANDS:
     build  [file.az]          AOT-compile to a standalone native executable (.exe)
     test   [file.az | dir]    Discover and run all `test_*` functions
     fmt    <file.az>          Format an Astez source file canonically
-    new    <name>             Create a new Astez project with az.toml
+    new    [--lib] <name>     Create a new Astez app or reusable library project
     repl                      Start the interactive Astez REPL
     ai-prompt                 Print compact Astez AI/LLM vibecoding spec (pipe to clipboard)
     lsp                       Start the Astez Language Server over stdio (JSON-RPC)
@@ -199,9 +243,14 @@ COMMANDS:
     version                   Print toolchain version
 
 OPTIONS:
-    --release                 Enable full native optimization (`-O3`) in `vyloz build`
+    --release                 Enable full native optimization (`-O3` / `/O2`) in `vyloz build`
+    --native-cpu              Enable host CPU vectorization (`-march=native` / `/arch:AVX2`)
+    -l, --link <lib>          Link an external C library (e.g. `-l z -l hts`)
+    -L, --lib-dir <dir>       Add a library search path for native linking
+    --cc <compiler>           Override native C compiler (`gcc`, `clang`, `cl`)
     -o, --output <path>       Output path for `vyloz build`
     --keep-c                  Keep the generated `.c` file alongside the native binary
+    --lib                     Scaffold a library (`src/mod.az`) in `vyloz new`
     --strict                  Warn on untyped function parameters/returns in `vyloz check`
     --perf                    Print native-specialization & ownership readiness report
     --check / --stdout        Check formatting or print formatted code in `vyloz fmt`
@@ -229,7 +278,49 @@ fn manifest_entry() -> Option<String> {
     None
 }
 
-fn cmd_new(name: &str) -> ExitCode {
+/// Parses `[native]` `libs = [...]` and `lib_dirs = [...]` from `az.toml` if present.
+fn parse_manifest_native() -> (Vec<String>, Vec<PathBuf>) {
+    let Ok(raw) = fs::read_to_string("az.toml") else {
+        return (Vec::new(), Vec::new());
+    };
+    let text = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+    let mut in_native = false;
+    let mut libs = Vec::new();
+    let mut lib_dirs = Vec::new();
+    for line in text.lines() {
+        let trimmed = line.split('#').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_native = trimmed == "[native]";
+            continue;
+        }
+        if !in_native {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let key = k.trim();
+            let val = v.trim();
+            if val.starts_with('[') && val.ends_with(']') {
+                let inner = &val[1..val.len() - 1];
+                let items: Vec<String> = inner
+                    .split(',')
+                    .map(|s| s.trim().trim_matches('"').trim_matches('\'').to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect();
+                if key == "libs" {
+                    libs.extend(items);
+                } else if key == "lib_dirs" {
+                    lib_dirs.extend(items.into_iter().map(PathBuf::from));
+                }
+            }
+        }
+    }
+    (libs, lib_dirs)
+}
+
+fn cmd_new(name: &str, is_lib: bool) -> ExitCode {
     let root = Path::new(name);
     if root.exists() {
         eprintln!("error: directory `{}` already exists", name);
@@ -246,6 +337,37 @@ fn cmd_new(name: &str) -> ExitCode {
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or(name);
+
+    if is_lib {
+        let manifest = format!(
+            "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nkind = \"lib\"\nentry = \"src/mod.az\"\n",
+            pkg_name
+        );
+        let mod_az = format!(
+            "// {} — Astez library\n\npub fn version() -> str = \"0.1.0\"\n\npub fn hello(who: str) -> str = \"Hello $who from {}!\"\n",
+            pkg_name, pkg_name
+        );
+        let test_az = format!(
+            "// Run with: vyloz test\nfrom {} import version, hello\n\nfn test_{}_basic() {{\n    assert(version() == \"0.1.0\", \"version check\")\n    assert(hello(\"Astez\").contains(\"{}\"), \"hello check\")\n}}\n",
+            pkg_name, pkg_name.replace('-', "_"), pkg_name
+        );
+        let readme = format!(
+            "# {}\n\nReusable Astez library.\n\n```astez\nimport {}\nprint({}.hello(\"World\"))\n```\n",
+            pkg_name, pkg_name, pkg_name
+        );
+        if let Err(e) = fs::write(root.join("az.toml"), manifest)
+            .and_then(|_| fs::write(src_dir.join("mod.az"), mod_az))
+            .and_then(|_| fs::write(tests_dir.join(format!("{}_test.az", pkg_name)), test_az))
+            .and_then(|_| fs::write(root.join("README.md"), readme))
+            .and_then(|_| fs::write(root.join("AGENTS.md"), AI_PROMPT))
+        {
+            eprintln!("error: failed to write library files: {}", e);
+            return ExitCode::FAILURE;
+        }
+        println!("created Astez library `{}/` (entry: `src/mod.az`)", name);
+        println!("  cd {} && vyloz test", name);
+        return ExitCode::SUCCESS;
+    }
 
     let manifest = format!(
         "[package]\nname = \"{}\"\nversion = \"0.1.0\"\nentry = \"src/main.az\"\n",
@@ -508,11 +630,16 @@ fn cmd_emit_c(path: &str, use_color: bool) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+#[allow(clippy::too_many_arguments)]
 fn cmd_build(
     path: &str,
     release: bool,
     keep_c: bool,
+    native_cpu: bool,
     output_override: Option<PathBuf>,
+    mut link_libs: Vec<String>,
+    mut lib_dirs: Vec<PathBuf>,
+    cc_override: Option<String>,
     use_color: bool,
 ) -> ExitCode {
     let Ok((sm, program, module_count)) = load_linked(path, use_color) else {
@@ -524,11 +651,19 @@ fn cmd_build(
         return ExitCode::FAILURE;
     }
 
+    let (manifest_libs, manifest_dirs) = parse_manifest_native();
+    link_libs.extend(manifest_libs);
+    lib_dirs.extend(manifest_dirs);
+
     let output_path = output_override.unwrap_or_else(|| default_output_path(Path::new(path)));
     let opts = BuildOptions {
         output_path,
         release,
         keep_c,
+        link_libs,
+        lib_dirs,
+        cc_override,
+        native_cpu,
     };
 
     match build_native(&program, &opts) {

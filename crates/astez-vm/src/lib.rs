@@ -456,4 +456,46 @@ print(t.join())
         vm.run_module(compiled.module).expect("imported struct in spawn failed");
         assert_eq!(vm.take_captured_output(), vec!["42"]);
     }
+
+    #[test]
+    fn executes_module_with_over_256_constants_and_method_binding() {
+        let mut src = String::new();
+        for i in 0..280 {
+            src.push_str(&format!("fn f_{i}() -> i64 = {i}\n"));
+        }
+        src.push_str(
+            r#"
+type Boxed {
+    x: i64
+}
+on Boxed {
+    fn inc(mut self, d: i64) {
+        self.x += d
+    }
+}
+enum Tag {
+    A
+    B(i64)
+}
+b := Boxed(10)
+b.inc(5)
+b.x += 2
+opt := b?.x
+t1 := Tag.A
+t2 := Tag.B(b.x)
+mut out := 0
+match t1 {
+    Tag.A => { out += 100 }
+    Tag.B(v) => { out += v }
+}
+match t2 {
+    Tag.A => {}
+    Tag.B(v) => { out += v }
+}
+print("$(f_279()) $opt $out")
+"#,
+        );
+        let (_, out, _) = eval_and_capture(&src);
+        assert_eq!(out, vec!["279 17 117"]);
+    }
 }

@@ -1,0 +1,6 @@
+[package]
+name = "textalg"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "KMP pattern matching, Levenshtein edit distance, LCS, bigram Jaccard, RLE & word frequency for Astez"

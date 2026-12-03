@@ -1,0 +1,144 @@
+// Omnibus Verification of all 25 Official Astez Libraries (`libs/`)
+// Works on BOTH Register VM (`vyloz run`) and Native AOT (`vyloz build --release`)!
+
+from bioaz.seq import translate, gc_content
+from bioaz.clinical import egfr_ckd_epi_2021
+from chemaz import molar_mass, lipinski_pass
+from medimg import Image2D, make_image, otsu_threshold
+from epidemic import SirState, simulate_sir, bayes_post_test_prob
+from signalaz import peak_detect, heart_rate_bpm
+from statz import LinReg, mean, linear_regression
+from linalg import Vec3, Matrix, mat_det_3x3, solve_linear_gauss
+from mlaz import sigmoid, fit_logistic_1d, predict_logistic_1d
+from numaz import sieve_primes, n_choose_k
+from randaz import Rng, make_rng, shuffle_i64
+from sortaz import quicksort_i64, binary_search_i64
+from dsaz import MinHeap, make_min_heap, Dsu, make_dsu
+from graphaz import Graph, make_graph, dijkstra
+from textalg import kmp_search, levenshtein
+from csvaz import CsvRow, parse_csv
+from cfgaz import CfgEntry, parse_ini, cfg_get
+from strx import slugify, join_str
+from pathaz import path_normalize, url_encode
+from hashaz import crc32, hex_u32, BloomFilter, make_bloom
+from codecaz import base64_encode, base64_decode
+from compressaz import bwt_transform, bwt_inverse
+from dateaz import Date, parse_iso, format_iso, add_days
+from finaz import irr, max_drawdown
+from geoaz import Pt2, convex_hull, haversine_km
+from termaz import progress_bar, format_bytes_human
+
+// 1. bioaz
+prot := translate("ATGGCCATTGTAATGGGCCGCTGAAAGGGTGCCCGATAG")
+assert(prot == "MAIVMGR", "bioaz translate")
+assert(egfr_ckd_epi_2021(1.0, 40.0, true) > 70.0, "bioaz eGFR")
+
+// 2. chemaz
+mw := molar_mass("C8H10N4O2")
+assert(mw > 194.1 and mw < 194.3 and lipinski_pass(mw, -0.07, 0, 6), "chemaz caffeine")
+
+// 3. medimg
+mut img := make_image(4, 4, 15.0)
+img.set_px(2, 2, 230.0)
+img.set_px(3, 3, 230.0)
+th := otsu_threshold(img)
+assert(th >= 15.0 and th < 230.0, "medimg otsu")
+
+// 4. epidemic
+sir := simulate_sir(990.0, 10.0, 0.0, 0.4, 0.1, 0.1, 100)
+assert(sir.r > 0.0 and bayes_post_test_prob(0.01, 0.99, 0.95) > 0.16, "epidemic")
+
+// 5. signalaz
+ecg: List<f64> := []
+for i in 0..250 {
+    if i == 40 or i == 140 or i == 240 { ecg.push(1.8) } else { ecg.push(0.1) }
+}
+bpm := heart_rate_bpm(peak_detect(ecg, 1.0, 20), 100.0)
+assert(bpm > 59.9 and bpm < 60.1, "signalaz ECG BPM")
+
+// 6. statz
+lr := linear_regression([1.0, 2.0, 3.0], [2.0, 4.0, 6.0])
+assert(lr.slope > 1.99 and lr.r2 > 0.999 and mean([10.0, 20.0]) == 15.0, "statz")
+
+// 7. linalg
+v_dot := Vec3(1.0, 2.0, 3.0).dot(Vec3(4.0, 5.0, 6.0))
+sol := solve_linear_gauss(Matrix(2, 2, [2.0, 1.0, 1.0, 3.0]), [5.0, 5.0])!
+assert(v_dot == 32.0 and mat_det_3x3(Matrix(3, 3, [1.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0, 3.0])) == 6.0, "linalg")
+assert(sol[0] > 1.99 and sol[1] > 0.99, "linalg solve")
+
+// 8. mlaz
+m_log := fit_logistic_1d([-2.0, -1.0, 1.0, 2.0], [0.0, 0.0, 1.0, 1.0], 0.5, 250)
+assert(sigmoid(0.0) == 0.5 and predict_logistic_1d(m_log, 2.0) > 0.85, "mlaz")
+
+// 9. numaz
+primes := sieve_primes(20)
+assert(primes.len == 8 and n_choose_k(6, 2) == 15, "numaz")
+
+// 10. randaz
+mut rng := make_rng(77)
+shuf := shuffle_i64([1, 2, 3, 4], rng.next_u31())
+assert(shuf.len == 4, "randaz")
+
+// 11. sortaz
+sorted := quicksort_i64([5, 1, 4, 2, 3])
+assert(binary_search_i64(sorted, 4) == 3, "sortaz")
+
+// 12. dsaz
+mut heap := make_min_heap()
+heap.push_val(25); heap.push_val(5)
+mut dsu := make_dsu(4)
+dsu.union_sets(0, 3)
+assert(heap.pop_min() == 5 and dsu.connected(0, 3), "dsaz")
+
+// 13. graphaz
+mut g := make_graph(4)
+g.add_edge(0, 1, 2); g.add_edge(1, 2, 3); g.add_edge(0, 2, 9)
+sp := dijkstra(g, 0)
+assert(sp[2] == 5, "graphaz dijkstra")
+
+// 14. textalg
+assert(kmp_search("ACGTACGT", "CGT").len == 2 and levenshtein("DNA", "RNA") == 1, "textalg")
+
+// 15. csvaz
+rows := parse_csv("k,v\ngene,BRCA1\n")
+assert(rows.len == 2 and rows[1].fields[1] == "BRCA1", "csvaz")
+
+// 16. cfgaz
+cfg := parse_ini("[app]\nmode=native\n")
+assert(cfg_get(cfg, "app", "mode", "") == "native", "cfgaz")
+
+// 17. strx
+assert(slugify("Astez 25 Libs!") == "astez-25-libs" and join_str(["A", "Z"], "-") == "A-Z", "strx")
+
+// 18. pathaz
+assert(path_normalize("a/b/../c") == "a/c" and url_encode("a b") == "a%20b", "pathaz")
+
+// 19. hashaz
+mut bf := make_bloom(256)
+bf.insert_str("Astez")
+assert(hex_u32(crc32("123456789")) == "cbf43926" and bf.might_contain("Astez"), "hashaz")
+
+// 20. codecaz
+b64 := base64_encode("BioAZ")
+assert(base64_decode(b64)! == "BioAZ", "codecaz")
+
+// 21. compressaz
+bwt := bwt_transform("ATCGATCG")
+assert(bwt_inverse(bwt) == "ATCGATCG", "compressaz BWT")
+
+// 22. dateaz
+d0 := parse_iso("2026-12-03")!
+assert(format_iso(add_days(d0, 7)) == "2026-12-10", "dateaz")
+
+// 23. finaz
+assert(irr([-100.0, 60.0, 60.0]) > 0.13 and max_drawdown([100.0, 80.0]) == 0.2, "finaz")
+
+// 24. geoaz
+hull := convex_hull([Pt2(0.0, 0.0), Pt2(2.0, 0.0), Pt2(2.0, 2.0), Pt2(0.0, 2.0), Pt2(1.0, 1.0)])
+assert(hull.len == 4 and haversine_km(21.0285, 105.8542, 10.8231, 106.6297) > 1100.0, "geoaz")
+
+// 25. termaz
+bar := progress_bar(25, 25, 10)
+assert(bar == "[##########] 100%" and format_bytes_human(2048) == "2.0 KB", "termaz")
+
+print("ALL 25 ASTEZ LIBRARIES VERIFIED! $bar | prot=$prot | gc=$(gc_content("ACGT"))% | mw=$mw")

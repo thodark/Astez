@@ -1,0 +1,6 @@
+[package]
+name = "finaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Financial math, NPV, IRR, loan amortization, CAGR, Sharpe ratio & max drawdown for Astez"

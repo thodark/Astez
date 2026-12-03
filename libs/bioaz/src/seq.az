@@ -1,0 +1,228 @@
+// bioaz.seq — High-speed DNA/RNA sequence analysis, 2-bit encoding, translation & 6-frame ORF decoding
+
+pub type Orf {
+    pub start: i64
+    pub end: i64
+    pub frame: i64
+    pub strand: i64
+    pub aa_len: i64
+    pub protein: str
+}
+
+// Maps ASCII base (`A/C/G/T/U`) to 2-bit code (`0..3`), or `-1` for ambiguous (`N`, etc.).
+pub fn base_to_2bit(b: i64) -> i64 {
+    if b == 65 or b == 97 { return 0 }
+    if b == 67 or b == 99 { return 1 }
+    if b == 71 or b == 103 { return 2 }
+    if b == 84 or b == 116 or b == 85 or b == 117 { return 3 }
+    -1
+}
+
+// Returns the DNA complement ASCII byte for `b`, preserving case.
+pub fn complement_byte(b: i64) -> i64 {
+    if b == 65 { return 84 }
+    if b == 84 { return 65 }
+    if b == 67 { return 71 }
+    if b == 71 { return 67 }
+    if b == 97 { return 116 }
+    if b == 116 { return 97 }
+    if b == 99 { return 103 }
+    if b == 103 { return 99 }
+    b
+}
+
+// O(N) reverse complement using an unboxed `List<u8>` buffer.
+pub fn reverse_complement(seq: str) -> str {
+    n := seq.byte_len
+    buf: List<u8> := []
+    mut i := n - 1
+    while i >= 0 {
+        buf.push(complement_byte(seq.byte_at(i)))
+        i -= 1
+    }
+    bytes_to_str(buf)
+}
+
+// Transcribes DNA (`T`/`t`) to RNA (`U`/`u`) in O(N).
+pub fn transcribe(dna: str) -> str {
+    n := dna.byte_len
+    buf: List<u8> := []
+    for i in 0..n {
+        mut b := dna.byte_at(i)
+        if b == 84 {
+            b = 85
+        } elif b == 116 {
+            b = 117
+        }
+        buf.push(b)
+    }
+    bytes_to_str(buf)
+}
+
+// Computes GC percentage in `[0.0, 100.0]` over valid A/C/G/T bases.
+pub fn gc_content(seq: str) -> f64 {
+    n := seq.byte_len
+    if n == 0 { return 0.0 }
+    mut gc: i64 := 0
+    mut valid: i64 := 0
+    for i in 0..n {
+        b := seq.byte_at(i)
+        if b == 67 or b == 99 or b == 71 or b == 103 {
+            gc += 1
+            valid += 1
+        } elif b == 65 or b == 97 or b == 84 or b == 116 or b == 85 or b == 117 {
+            valid += 1
+        }
+    }
+    if valid == 0 { return 0.0 }
+    (float(gc) * 100.0) / float(valid)
+}
+
+// Computes base Shannon entropy in bits (`0.0 ..= 2.0`).
+pub fn shannon_entropy(seq: str) -> f64 {
+    n := seq.byte_len
+    if n == 0 { return 0.0 }
+    mut ca: i64 := 0
+    mut cc: i64 := 0
+    mut cg: i64 := 0
+    mut ct: i64 := 0
+    for i in 0..n {
+        code := base_to_2bit(seq.byte_at(i))
+        if code == 0 { ca += 1 }
+        elif code == 1 { cc += 1 }
+        elif code == 2 { cg += 1 }
+        elif code == 3 { ct += 1 }
+    }
+    tot := float(ca + cc + cg + ct)
+    if tot <= 0.0 { return 0.0 }
+    mut h := 0.0
+    if ca > 0 {
+        p := float(ca) / tot
+        h -= p * math.log2(p)
+    }
+    if cc > 0 {
+        p := float(cc) / tot
+        h -= p * math.log2(p)
+    }
+    if cg > 0 {
+        p := float(cg) / tot
+        h -= p * math.log2(p)
+    }
+    if ct > 0 {
+        p := float(ct) / tot
+        h -= p * math.log2(p)
+    }
+    h
+}
+
+// Estimates DNA primer/oligo melting temperature Tm (Celsius) via Wallace / Marmur-Doty rules.
+pub fn melting_temp_tm(seq: str) -> f64 {
+    n := seq.byte_len
+    if n == 0 { return 0.0 }
+    mut at_cnt: i64 := 0
+    mut gc_cnt: i64 := 0
+    for i in 0..n {
+        code := base_to_2bit(seq.byte_at(i))
+        if code == 0 or code == 3 {
+            at_cnt += 1
+        } elif code == 1 or code == 2 {
+            gc_cnt += 1
+        }
+    }
+    tot := at_cnt + gc_cnt
+    if tot == 0 { return 0.0 }
+    if tot < 14 {
+        return float(2 * at_cnt + 4 * gc_cnt)
+    }
+    64.9 + (41.0 * float(gc_cnt - 16)) / float(tot)
+}
+
+// Translates a 3-byte codon using NCBI Standard Genetic Code (Table 1).
+// Returns ASCII amino-acid byte (`'*'` = 42 for stop, `'X'` = 88 for ambiguous).
+pub fn translate_codon_bytes(b0: i64, b1: i64, b2: i64) -> i64 {
+    c0 := base_to_2bit(b0)
+    c1 := base_to_2bit(b1)
+    c2 := base_to_2bit(b2)
+    if c0 < 0 or c1 < 0 or c2 < 0 {
+        return 88
+    }
+    idx := (c0 << 4) | (c1 << 2) | c2
+    table := "KNKNTTTTRSRSIIMIQHQHPPPPRRRRLLLLEDEDAAAAGGGGVVVV*Y*YSSSS*CWCLFLF"
+    table.byte_at(idx)
+}
+
+// Translates DNA/RNA into an amino acid sequence.
+pub fn translate(seq: str, stop_at_terminator: bool = true) -> str {
+    n := seq.byte_len
+    buf: List<u8> := []
+    mut i: i64 := 0
+    while i + 3 <= n {
+        aa := translate_codon_bytes(seq.byte_at(i), seq.byte_at(i + 1), seq.byte_at(i + 2))
+        if stop_at_terminator and aa == 42 {
+            break
+        }
+        buf.push(aa)
+        i += 3
+    }
+    bytes_to_str(buf)
+}
+
+// Finds all closed Open Reading Frames (ATG -> Stop) across all 6 reading frames (+1..+3, -1..-3).
+pub fn find_orfs(dna: str, min_aa: i64 = 20) -> List<Orf> {
+    out: List<Orf> := []
+    aa_buf: List<u8> := []
+    rc := reverse_complement(dna)
+
+    for s_idx in 0..2 {
+        seq := if s_idx == 0 { dna } else { rc }
+        strand := if s_idx == 0 { 1 } else { -1 }
+        n := seq.byte_len
+        for frame in 0..3 {
+            mut pos := frame
+            mut in_orf := false
+            mut orf_start: i64 := 0
+            aa_buf.clear()
+            while pos + 3 <= n {
+                aa := translate_codon_bytes(
+                    seq.byte_at(pos),
+                    seq.byte_at(pos + 1),
+                    seq.byte_at(pos + 2)
+                )
+                if not in_orf {
+                    if aa == 77 {
+                        in_orf = true
+                        orf_start = pos
+                        aa_buf.clear()
+                        aa_buf.push(aa)
+                    }
+                } else {
+                    if aa == 42 {
+                        if aa_buf.len >= min_aa {
+                            out.push(Orf(orf_start, pos + 3, frame + 1, strand, aa_buf.len, bytes_to_str(aa_buf)))
+                        }
+                        in_orf = false
+                        aa_buf.clear()
+                    } else {
+                        aa_buf.push(aa)
+                    }
+                }
+                pos += 3
+            }
+        }
+    }
+    out
+}
+
+// Computes Hamming distance across the overlapping prefix of two sequences.
+pub fn hamming_distance(a: str, b: str) -> i64 {
+    la := a.byte_len
+    lb := b.byte_len
+    limit := if la < lb { la } else { lb }
+    mut diff: i64 := 0
+    for i in 0..limit {
+        if a.byte_at(i) != b.byte_at(i) {
+            diff += 1
+        }
+    }
+    diff
+}

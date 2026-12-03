@@ -1,0 +1,18 @@
+from termaz import ansi_red, ansi_green, ansi_yellow, ansi_cyan, ansi_bold, ansi_strip, progress_bar, format_bytes_human, format_duration_ms, has_flag, flag_value, render_box
+
+fn test_term_ux() {
+    colored := ansi_green("OK")
+    assert(ansi_strip(colored) == "OK", "ANSI strip")
+    assert(ansi_strip(ansi_bold(ansi_red("ERR"))) == "ERR", "nested ANSI strip")
+    assert(progress_bar(5, 10, 10) == "[#####-----] 50%", "progress bar 50%")
+    assert(format_bytes_human(512) == "512 B" and format_bytes_human(2048) == "2.0 KB", "bytes human")
+    assert(format_duration_ms(450) == "450 ms" and format_duration_ms(65000) == "1m 5s", "duration")
+
+    args := ["--release", "-o", "out.exe", "--threads=8"]
+    assert(has_flag(args, "--release") and not has_flag(args, "--verbose"), "has_flag")
+    assert(flag_value(args, "-o", "") == "out.exe", "flag_value space")
+    assert(flag_value(args, "--threads", "1") == "8", "flag_value equals")
+
+    box := render_box("Astez", "Ready")
+    assert(box.contains("+-------+") and box.contains("| Astez |"), "render_box")
+}

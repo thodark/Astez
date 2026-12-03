@@ -27,6 +27,11 @@ pub fn load_project(entry_path: &Path, sources: &mut SourceMap) -> LoadOutput {
         .as_ref()
         .map(|r| r.join("src"))
         .filter(|p| p.is_dir());
+    let dep_paths = project_root
+        .as_deref()
+        .map(parse_manifest_deps)
+        .unwrap_or_default();
+    let lib_search_dirs = collect_lib_search_dirs(&start_dir);
 
     let mut loader = ModuleLoader {
         sources,
@@ -36,6 +41,8 @@ pub fn load_project(entry_path: &Path, sources: &mut SourceMap) -> LoadOutput {
         cached_modules: HashMap::new(),
         project_root,
         project_src,
+        dep_paths,
+        lib_search_dirs,
     };
     let program = loader.load_entry(entry_path);
     LoadOutput {
@@ -77,6 +84,8 @@ struct ModuleLoader<'a> {
     cached_modules: HashMap<PathBuf, ModuleExports>,
     project_root: Option<PathBuf>,
     project_src: Option<PathBuf>,
+    dep_paths: HashMap<String, PathBuf>,
+    lib_search_dirs: Vec<PathBuf>,
 }
 
 impl<'a> ModuleLoader<'a> {
@@ -161,6 +170,8 @@ impl<'a> ModuleLoader<'a> {
             base_dir,
             self.project_src.as_deref(),
             self.project_root.as_deref(),
+            &self.dep_paths,
+            &self.lib_search_dirs,
             path,
         ) else {
             let mod_name = path
@@ -363,6 +374,118 @@ impl<'a> ModuleLoader<'a> {
     }
 }
 
+/// Parses `[dependencies]` from `<project_root>/az.toml` (`name = "path"` or `name = { path = "..." }`).
+fn parse_manifest_deps(project_root: &Path) -> HashMap<String, PathBuf> {
+    let mut deps = HashMap::new();
+    let Ok(raw) = fs::read_to_string(project_root.join("az.toml")) else {
+        return deps;
+    };
+    let text = raw.strip_prefix('\u{FEFF}').unwrap_or(&raw);
+    let mut in_deps = false;
+    for line in text.lines() {
+        let trimmed = line.split('#').next().unwrap_or("").trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_deps = trimmed == "[dependencies]";
+            continue;
+        }
+        if !in_deps {
+            continue;
+        }
+        if let Some((k, v)) = trimmed.split_once('=') {
+            let name = k.trim().trim_matches('"').trim_matches('\'');
+            let raw_val = v.trim();
+            let dep_path = if raw_val.starts_with('{') && raw_val.ends_with('}') {
+                let inner = &raw_val[1..raw_val.len() - 1];
+                let mut found = None;
+                for part in inner.split(',') {
+                    if let Some((pk, pv)) = part.split_once('=') {
+                        if pk.trim() == "path" {
+                            found = Some(pv.trim().trim_matches('"').trim_matches('\''));
+                        }
+                    }
+                }
+                found
+            } else {
+                Some(raw_val.trim_matches('"').trim_matches('\''))
+            };
+            if let Some(p) = dep_path {
+                if !name.is_empty() && !p.is_empty() {
+                    let pbuf = PathBuf::from(p);
+                    let resolved = if pbuf.is_absolute() {
+                        pbuf
+                    } else {
+                        project_root.join(pbuf)
+                    };
+                    deps.insert(name.to_string(), resolved);
+                }
+            }
+        }
+    }
+    deps
+}
+
+/// Collects library search directories (`libs/` in ancestors, `ASTEZ_LIB_PATH`, and next to `vyloz`).
+fn collect_lib_search_dirs(start_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_unique = |p: PathBuf| {
+        if p.is_dir() && !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+
+    let mut cur = Some(start_dir);
+    while let Some(d) = cur {
+        push_unique(d.join("libs"));
+        cur = d.parent();
+    }
+
+    if let Some(env_paths) = std::env::var_os("ASTEZ_LIB_PATH") {
+        for p in std::env::split_paths(&env_paths) {
+            push_unique(p);
+        }
+    }
+
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(exe_dir) = exe.parent() {
+            push_unique(exe_dir.join("libs"));
+            if let Some(p1) = exe_dir.parent() {
+                push_unique(p1.join("libs"));
+                if let Some(p2) = p1.parent() {
+                    push_unique(p2.join("libs"));
+                }
+            }
+        }
+    }
+
+    dirs
+}
+
+fn try_resolve_package_dir(pkg_dir: &Path, pkg_name: &str, sub_path: &[Ident]) -> Option<PathBuf> {
+    if !pkg_dir.is_dir() {
+        return None;
+    }
+    if sub_path.is_empty() {
+        for candidate in [
+            pkg_dir.join("src").join("mod.az"),
+            pkg_dir.join("mod.az"),
+            pkg_dir.join("src").join(format!("{}.az", pkg_name)),
+            pkg_dir.join(format!("{}.az", pkg_name)),
+        ] {
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        return None;
+    }
+    if let Some(found) = try_resolve_in_dir(&pkg_dir.join("src"), sub_path) {
+        return Some(found);
+    }
+    try_resolve_in_dir(pkg_dir, sub_path)
+}
+
 fn try_resolve_in_dir(dir: &Path, path: &[Ident]) -> Option<PathBuf> {
     let mut rel = dir.to_path_buf();
     for part in path {
@@ -383,6 +506,8 @@ fn resolve_module_file(
     base_dir: &Path,
     project_src: Option<&Path>,
     project_root: Option<&Path>,
+    dep_paths: &HashMap<String, PathBuf>,
+    lib_search_dirs: &[PathBuf],
     path: &[Ident],
 ) -> Option<PathBuf> {
     if let Some(found) = try_resolve_in_dir(base_dir, path) {
@@ -396,6 +521,22 @@ fn resolve_module_file(
     if let Some(root_dir) = project_root {
         if let Some(found) = try_resolve_in_dir(root_dir, path) {
             return Some(found);
+        }
+    }
+    if let Some(first) = path.first() {
+        if let Some(dep_dir) = dep_paths.get(&first.name) {
+            if let Some(found) = try_resolve_package_dir(dep_dir, &first.name, &path[1..]) {
+                return Some(found);
+            }
+        }
+        for libs_dir in lib_search_dirs {
+            let pkg_dir = libs_dir.join(&first.name);
+            if let Some(found) = try_resolve_package_dir(&pkg_dir, &first.name, &path[1..]) {
+                return Some(found);
+            }
+            if let Some(found) = try_resolve_in_dir(libs_dir, path) {
+                return Some(found);
+            }
         }
     }
     None

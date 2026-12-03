@@ -1,0 +1,69 @@
+// epidemic — Diagnostic test statistics, Bayes theorem & SIR infectious disease modeling
+
+pub type SirState {
+    pub s: f64
+    pub i: f64
+    pub r: f64
+}
+
+pub fn sensitivity(tp: f64, fn_cnt: f64) -> f64 = tp / (tp + fn_cnt)
+pub fn specificity(tn: f64, fp: f64) -> f64 = tn / (tn + fp)
+pub fn ppv(tp: f64, fp: f64) -> f64 = tp / (tp + fp)
+pub fn npv(tn: f64, fn_cnt: f64) -> f64 = tn / (tn + fn_cnt)
+
+pub fn f1_score(tp: f64, fp: f64, fn_cnt: f64) -> f64 =
+    (2.0 * tp) / (2.0 * tp + fp + fn_cnt)
+
+pub fn odds_ratio(a_exposed_case: f64, b_exposed_ctrl: f64, c_unexp_case: f64, d_unexp_ctrl: f64) -> f64 =
+    (a_exposed_case * d_unexp_ctrl) / (b_exposed_ctrl * c_unexp_case)
+
+pub fn relative_risk(exposed_case: f64, exposed_total: f64, unexp_case: f64, unexp_total: f64) -> f64 =
+    (exposed_case / exposed_total) / (unexp_case / unexp_total)
+
+// Bayesian post-test probability given prevalence, sensitivity, and specificity.
+pub fn bayes_post_test_prob(prevalence: f64, sens: f64, spec: f64) -> f64 {
+    p_pos := sens * prevalence + (1.0 - spec) * (1.0 - prevalence)
+    if p_pos <= 0.0 { return 0.0 }
+    (sens * prevalence) / p_pos
+}
+
+// RK2 (Heun) integration of deterministic SIR compartmental epidemic model.
+pub fn simulate_sir(
+    s0: f64,
+    i0: f64,
+    r0_init: f64,
+    beta: f64,
+    gamma: f64,
+    dt: f64,
+    steps: i64
+) -> SirState {
+    total_pop := s0 + i0 + r0_init
+    if total_pop <= 0.0 { return SirState(0.0, 0.0, 0.0) }
+    mut s := s0
+    mut i := i0
+    mut r := r0_init
+    for _ in 0..steps {
+        ds1 := -beta * s * i / total_pop
+        di1 := beta * s * i / total_pop - gamma * i
+        dr1 := gamma * i
+
+        s_mid := s + ds1 * dt
+        i_mid := i + di1 * dt
+
+        ds2 := -beta * s_mid * i_mid / total_pop
+        di2 := beta * s_mid * i_mid / total_pop - gamma * i_mid
+        dr2 := gamma * i_mid
+
+        s += 0.5 * (ds1 + ds2) * dt
+        i += 0.5 * (di1 + di2) * dt
+        r += 0.5 * (dr1 + dr2) * dt
+    }
+    SirState(s, i, r)
+}
+
+pub fn herd_immunity_threshold(r0: f64) -> f64 {
+    if r0 <= 1.0 { return 0.0 }
+    1.0 - (1.0 / r0)
+}
+
+pub fn doubling_time(growth_rate: f64) -> f64 = math.log(2.0) / growth_rate

@@ -138,10 +138,10 @@ fn compute(x: i64, y: i64) -> i64 ! str {
 ## 4. Modules, Memory Management & Concurrency
 
 ### 4.1 Multi-File Modules (`import` / `from ... import`)
-- `import math_ops` or `import math_ops as m` resolves `./math_ops.az` (or `./math_ops/mod.az`) relative to the importing file.
+- `import math_ops` or `import math_ops as m` resolves `./math_ops.az` (or `./math_ops/mod.az`) relative to the importing file, project `src/`, `az.toml` `[dependencies]`, or `libs/<pkg>/` (`ASTEZ_LIB_PATH`).
 - `from vec_ops import Vec2` or `from math_ops import cube as c` imports specific symbols directly.
 - Marking declarations with `pub` enables explicit module encapsulation; importing non-`pub` items triggers `E0151`. Circular imports are rejected with `E0152`.
-- Modules are linked at the AST level, so multi-file projects work identically across `vyloz check`, `vyloz run`, `vyloz test`, and `vyloz build --release`.
+- Modules are linked at the AST level, so multi-file projects and libraries (e.g. `bioaz`) work identically across `vyloz check`, `vyloz run`, `vyloz test`, and `vyloz build --release`.
 
 ### 4.2 Hybrid Memory Management (O(1) Arena + Cycle-Safe GC)
 - **Deterministic Arenas (`with arena as a { ... }`):** Objects allocated via `a.alloc(Type, ...)` live in a linear bump-pointer arena and are freed in O(1) when exiting the block. Returning or assigning arena values outside the block is rejected statically (`E0311`).
@@ -156,21 +156,21 @@ fn compute(x: i64, y: i64) -> i64 ! str {
 ```astez
 extern "C" fn puts(msg: ptr<u8>) -> i32
 ```
-Zero-overhead direct C ABI calls in Native AOT builds.
+Zero-overhead direct C ABI calls in Native AOT builds (with `-l <lib>`, `-L <dir>`, or `[native] libs` in `az.toml`, compiled via GCC, Clang, or MSVC `cl.exe`).
 
 ---
 
 ## 5. Standard Library Reference
 
-- **Built-ins:** `print`, `input`, `len`, `str`, `int`, `float`, `parse_int`, `typeof`, `assert`, `range`, `Ok`, `Err`, `spawn`, `chan`, `gc`, `heap_stats`
+- **Built-ins:** `print`, `input`, `len`, `str`, `int`, `float`, `ord`, `chr`, `bytes_to_str`, `parse_int`, `typeof`, `assert`, `range`, `Ok`, `Err`, `spawn`, `chan`, `gc`, `heap_stats`
 - **Functional:** `filter`, `map`, `each`, `reduce`
 - **Methods:**
-  - `str`: `.len`, `.upper()`, `.lower()`, `.trim()`, `.split(sep)`, `.contains(sub)`, `.replace(old, new)`, `.starts_with(pre)`, `.ends_with(suf)`
-  - `list`: `.len`, `.push(v)`, `.pop()`, `.join(sep)`, `.reverse()`, `.contains(v)`, `.slice(start, end)`
-  - `map`: `.len`, `.keys()`, `.values()`, `.has(k)`, `.remove(k)`
+  - `str`: `.len`, `.byte_len`, `.byte_at(i)`, `.slice(start, end)`, `.upper()`, `.lower()`, `.trim()`, `.split(sep)`, `.contains(sub)`, `.replace(old, new)`, `.starts_with(pre)`, `.ends_with(suf)`
+  - `list`: `.len`, `.push(v)`, `.pop()`, `.clear()`, `.join(sep)`, `.reverse()`, `.contains(v)`, `.slice(start, end)`
+  - `map`: `.len`, `.keys()`, `.values()`, `.has(k)`, `.get(k, default)`, `.remove(k)`
 - **`json`:** `json.parse(text) -> any ! str`, `json.stringify(val) -> str`
 - **`http`:** `http.get(url) -> Map ! str`, `http.serve(addr, handler)`, `http.serve_once(addr, handler)`
 - **`os`:** `os.args()`, `os.env(key)`, `os.cwd() -> str`, `os.platform()`, `os.exec(cmd, args?) -> Map ! str` (`code`, `status`, `stdout`, `stderr`)
-- **`fs`:** `fs.read_text` / `fs.read`, `fs.write_text` / `fs.write`, `fs.exists`, `fs.list_dir`, `fs.mkdir`, `fs.remove`
-- **`math`:** `sqrt`, `abs`, `pow`, `sin`, `cos`, `floor`, `ceil`, `min`, `max`, `pi` / `PI`, `e` / `E`
+- **`fs`:** `fs.open(path) -> File ! str` (`.read_line()`, `.close()`), `fs.read_text` / `fs.read`, `fs.write_text` / `fs.write`, `fs.exists`, `fs.list_dir`, `fs.mkdir`, `fs.remove`
+- **`math`:** `sqrt`, `abs`, `pow`, `sin`, `cos`, `log`, `log2`, `log10`, `exp`, `floor`, `ceil`, `min`, `max`, `pi` / `PI`, `e` / `E`
 - **`time`:** `time.now()`, `time.ms()` / `time.now_ms()`, `time.sleep(ms)`

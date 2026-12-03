@@ -1,0 +1,79 @@
+// bioaz.clinical — Clinical medicine, pharmacokinetics & biomedical scoring formulas
+
+// Body Mass Index (kg / m^2)
+pub fn bmi(weight_kg: f64, height_m: f64) -> f64 = weight_kg / (height_m * height_m)
+
+// Mean Arterial Pressure (mmHg)
+pub fn map_bp(systolic: f64, diastolic: f64) -> f64 = diastolic + (systolic - diastolic) / 3.0
+
+// 2021 CKD-EPI Creatinine eGFR (mL/min/1.73 m^2, race-free formula)
+pub fn egfr_ckd_epi_2021(creatinine_mg_dl: f64, age: f64, is_female: bool) -> f64 {
+    kappa := if is_female { 0.7 } else { 0.9 }
+    alpha := if is_female { -0.241 } else { -0.302 }
+    sex_factor := if is_female { 1.012 } else { 1.0 }
+    ratio := creatinine_mg_dl / kappa
+    min_part := if ratio < 1.0 { ratio } else { 1.0 }
+    max_part := if ratio > 1.0 { ratio } else { 1.0 }
+    142.0 * math.pow(min_part, alpha) * math.pow(max_part, -1.200) * math.pow(0.9938, age) * sex_factor
+}
+
+// Bazett's corrected QT interval (ms): QTc = QT / sqrt(RR)
+pub fn qtc_bazett(qt_ms: f64, rr_sec: f64) -> f64 = qt_ms / math.sqrt(rr_sec)
+
+// Fridericia's corrected QT interval (ms): QTc = QT / RR^(1/3)
+pub fn qtc_fridericia(qt_ms: f64, rr_sec: f64) -> f64 = qt_ms / math.pow(rr_sec, 1.0 / 3.0)
+
+// One-compartment intravenous bolus pharmacokinetics: C(t) = C0 * exp(-k_e * t)
+pub fn pk_one_compartment(c0: f64, half_life_h: f64, time_h: f64) -> f64 {
+    ke := 0.6931471805599453 / half_life_h
+    c0 * math.exp(-ke * time_h)
+}
+
+// Royal College of Physicians NEWS2 early warning score (0..20)
+pub fn news2_score(
+    resp_rate: i64,
+    spo2: i64,
+    on_o2: bool,
+    sys_bp: i64,
+    pulse: i64,
+    temp_c: f64,
+    alert: bool
+) -> i64 {
+    mut score: i64 := 0
+
+    // Respiration rate
+    if resp_rate <= 8 or resp_rate >= 25 { score += 3 }
+    elif resp_rate >= 21 { score += 2 }
+    elif resp_rate <= 11 { score += 1 }
+
+    // SpO2 Scale 1
+    if spo2 <= 91 { score += 3 }
+    elif spo2 <= 93 { score += 2 }
+    elif spo2 <= 95 { score += 1 }
+
+    if on_o2 { score += 2 }
+
+    // Systolic BP
+    if sys_bp <= 90 or sys_bp >= 220 { score += 3 }
+    elif sys_bp <= 100 { score += 2 }
+    elif sys_bp <= 110 { score += 1 }
+
+    // Pulse
+    if pulse <= 40 or pulse >= 131 { score += 3 }
+    elif pulse >= 111 { score += 2 }
+    elif pulse <= 50 or pulse >= 91 { score += 1 }
+
+    // Temperature (C)
+    if temp_c <= 35.0 { score += 3 }
+    elif temp_c >= 39.1 { score += 2 }
+    elif temp_c <= 36.0 or temp_c >= 38.1 { score += 1 }
+
+    // Consciousness (ACVPU)
+    if not alert { score += 3 }
+
+    score
+}
+
+// Differential gene expression log2 fold-change with pseudocount
+pub fn log2_fold_change(treated: f64, control: f64, pseudocount: f64 = 1.0) -> f64 =
+    math.log2((treated + pseudocount) / (control + pseudocount))

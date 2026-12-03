@@ -1,0 +1,115 @@
+// codecaz — Hex, Base64 (RFC 4648), ROT13 & XOR cipher
+
+pub fn hex_encode(s: str) -> str {
+    digits := "0123456789abcdef"
+    buf: List<u8> := []
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        buf.push(digits.byte_at((b >> 4) & 15))
+        buf.push(digits.byte_at(b & 15))
+    }
+    bytes_to_str(buf)
+}
+
+fn unhex(b: i64) -> i64 {
+    if b >= 48 and b <= 57 { return b - 48 }
+    if b >= 65 and b <= 70 { return b - 55 }
+    if b >= 97 and b <= 102 { return b - 87 }
+    -1
+}
+
+pub fn hex_decode(s: str) -> str ! str {
+    n := s.byte_len
+    if n % 2 != 0 { return Err("hex string must have even length") }
+    buf: List<u8> := []
+    mut i: i64 := 0
+    while i < n {
+        hi := unhex(s.byte_at(i))
+        lo := unhex(s.byte_at(i + 1))
+        if hi < 0 or lo < 0 { return Err("invalid hex digit") }
+        buf.push((hi << 4) | lo)
+        i += 2
+    }
+    Ok(bytes_to_str(buf))
+}
+
+pub fn base64_encode(s: str) -> str {
+    alpha := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+    n := s.byte_len
+    buf: List<u8> := []
+    mut i: i64 := 0
+    while i < n {
+        b0 := s.byte_at(i)
+        has1 := i + 1 < n
+        has2 := i + 2 < n
+        b1 := if has1 { s.byte_at(i + 1) } else { 0 }
+        b2 := if has2 { s.byte_at(i + 2) } else { 0 }
+        triple := (b0 << 16) | (b1 << 8) | b2
+        buf.push(alpha.byte_at((triple >> 18) & 63))
+        buf.push(alpha.byte_at((triple >> 12) & 63))
+        if has1 { buf.push(alpha.byte_at((triple >> 6) & 63)) } else { buf.push(61) }
+        if has2 { buf.push(alpha.byte_at(triple & 63)) } else { buf.push(61) }
+        i += 3
+    }
+    bytes_to_str(buf)
+}
+
+fn b64_val(b: i64) -> i64 {
+    if b >= 65 and b <= 90 { return b - 65 }
+    if b >= 97 and b <= 122 { return b - 97 + 26 }
+    if b >= 48 and b <= 57 { return b - 48 + 52 }
+    if b == 43 { return 62 }
+    if b == 47 { return 63 }
+    -1
+}
+
+pub fn base64_decode(s: str) -> str ! str {
+    n := s.byte_len
+    if n == 0 { return Ok("") }
+    if n % 4 != 0 { return Err("invalid base64 length") }
+    buf: List<u8> := []
+    mut i: i64 := 0
+    while i < n {
+        c0 := s.byte_at(i)
+        c1 := s.byte_at(i + 1)
+        c2 := s.byte_at(i + 2)
+        c3 := s.byte_at(i + 3)
+        v0 := b64_val(c0)
+        v1 := b64_val(c1)
+        if v0 < 0 or v1 < 0 { return Err("invalid base64 character") }
+        v2 := if c2 == 61 { 0 } else { b64_val(c2) }
+        v3 := if c3 == 61 { 0 } else { b64_val(c3) }
+        if v2 < 0 or v3 < 0 { return Err("invalid base64 character") }
+        triple := (v0 << 18) | (v1 << 12) | (v2 << 6) | v3
+        buf.push((triple >> 16) & 255)
+        if c2 != 61 { buf.push((triple >> 8) & 255) }
+        if c3 != 61 { buf.push(triple & 255) }
+        i += 4
+    }
+    Ok(bytes_to_str(buf))
+}
+
+pub fn rot13(s: str) -> str {
+    buf: List<u8> := []
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        if b >= 65 and b <= 90 {
+            buf.push(65 + ((b - 65 + 13) % 26))
+        } elif b >= 97 and b <= 122 {
+            buf.push(97 + ((b - 97 + 13) % 26))
+        } else {
+            buf.push(b)
+        }
+    }
+    bytes_to_str(buf)
+}
+
+pub fn xor_cipher(s: str, key: str) -> str {
+    kl := key.byte_len
+    if kl == 0 { return s }
+    buf: List<u8> := []
+    for i in 0..s.byte_len {
+        buf.push(s.byte_at(i) ^ key.byte_at(i % kl))
+    }
+    bytes_to_str(buf)
+}

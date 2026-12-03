@@ -1,0 +1,6 @@
+[package]
+name = "dateaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "ISO-8601 calendar math, leap years, epoch days, weekday & date arithmetic for Astez"

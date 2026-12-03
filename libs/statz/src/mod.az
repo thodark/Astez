@@ -1,0 +1,192 @@
+// statz — Statistical analysis, distributions, correlation & linear regression
+
+pub type LinReg {
+    pub slope: f64
+    pub intercept: f64
+    pub r2: f64
+}
+
+fn sort_f64_copy(xs: List<f64>) -> List<f64> {
+    out: List<f64> := []
+    for v in xs { out.push(v) }
+    n := out.len
+    mut i: i64 := 1
+    while i < n {
+        key := out[i]
+        mut j := i - 1
+        while j >= 0 and out[j] > key {
+            out[j + 1] = out[j]
+            j -= 1
+        }
+        out[j + 1] = key
+        i += 1
+    }
+    out
+}
+
+pub fn mean(xs: List<f64>) -> f64 {
+    if xs.len == 0 { return 0.0 }
+    mut s := 0.0
+    for v in xs { s += v }
+    s / float(xs.len)
+}
+
+pub fn variance(xs: List<f64>, sample: bool = true) -> f64 {
+    n := xs.len
+    if n == 0 { return 0.0 }
+    if sample and n < 2 { return 0.0 }
+    mu := mean(xs)
+    mut ss := 0.0
+    for v in xs {
+        d := v - mu
+        ss += d * d
+    }
+    denom := if sample { float(n - 1) } else { float(n) }
+    ss / denom
+}
+
+pub fn std_dev(xs: List<f64>, sample: bool = true) -> f64 = math.sqrt(variance(xs, sample))
+
+pub fn min_val(xs: List<f64>) -> f64 {
+    if xs.len == 0 { return 0.0 }
+    mut best := xs[0]
+    for v in xs {
+        if v < best { best = v }
+    }
+    best
+}
+
+pub fn max_val(xs: List<f64>) -> f64 {
+    if xs.len == 0 { return 0.0 }
+    mut best := xs[0]
+    for v in xs {
+        if v > best { best = v }
+    }
+    best
+}
+
+pub fn quantile(xs: List<f64>, q: f64) -> f64 {
+    n := xs.len
+    if n == 0 { return 0.0 }
+    if n == 1 { return xs[0] }
+    sorted := sort_f64_copy(xs)
+    mut qq := q
+    if qq < 0.0 { qq = 0.0 }
+    if qq > 1.0 { qq = 1.0 }
+    pos := qq * float(n - 1)
+    lo := math.floor(pos)
+    hi := if lo + 1 < n { lo + 1 } else { lo }
+    frac := pos - float(lo)
+    sorted[lo] * (1.0 - frac) + sorted[hi] * frac
+}
+
+pub fn median(xs: List<f64>) -> f64 = quantile(xs, 0.5)
+pub fn iqr(xs: List<f64>) -> f64 = quantile(xs, 0.75) - quantile(xs, 0.25)
+
+pub fn z_scores(xs: List<f64>) -> List<f64> {
+    mu := mean(xs)
+    sd := std_dev(xs, true)
+    out: List<f64> := []
+    for v in xs {
+        if sd <= 0.0 { out.push(0.0) } else { out.push((v - mu) / sd) }
+    }
+    out
+}
+
+pub fn covariance(xs: List<f64>, ys: List<f64>, sample: bool = true) -> f64 {
+    n := if xs.len < ys.len { xs.len } else { ys.len }
+    if n == 0 or (sample and n < 2) { return 0.0 }
+    mx := mean(xs)
+    my := mean(ys)
+    mut acc := 0.0
+    for i in 0..n {
+        acc += (xs[i] - mx) * (ys[i] - my)
+    }
+    denom := if sample { float(n - 1) } else { float(n) }
+    acc / denom
+}
+
+pub fn pearson_corr(xs: List<f64>, ys: List<f64>) -> f64 {
+    n := if xs.len < ys.len { xs.len } else { ys.len }
+    if n < 2 { return 0.0 }
+    mx := mean(xs)
+    my := mean(ys)
+    mut num := 0.0
+    mut dx2 := 0.0
+    mut dy2 := 0.0
+    for i in 0..n {
+        dx := xs[i] - mx
+        dy := ys[i] - my
+        num += dx * dy
+        dx2 += dx * dx
+        dy2 += dy * dy
+    }
+    denom := math.sqrt(dx2 * dy2)
+    if denom <= 0.0 { return 0.0 }
+    num / denom
+}
+
+pub fn linear_regression(xs: List<f64>, ys: List<f64>) -> LinReg {
+    n := if xs.len < ys.len { xs.len } else { ys.len }
+    if n < 2 { return LinReg(0.0, 0.0, 0.0) }
+    mx := mean(xs)
+    my := mean(ys)
+    mut sxx := 0.0
+    mut sxy := 0.0
+    mut syy := 0.0
+    for i in 0..n {
+        dx := xs[i] - mx
+        dy := ys[i] - my
+        sxx += dx * dx
+        sxy += dx * dy
+        syy += dy * dy
+    }
+    if sxx <= 0.0 { return LinReg(0.0, my, 0.0) }
+    slope := sxy / sxx
+    intercept := my - slope * mx
+    r2 := if syy > 0.0 { (sxy * sxy) / (sxx * syy) } else { 1.0 }
+    LinReg(slope, intercept, r2)
+}
+
+pub fn welch_t_stat(a: List<f64>, b: List<f64>) -> f64 {
+    if a.len < 2 or b.len < 2 { return 0.0 }
+    ma := mean(a)
+    mb := mean(b)
+    va := variance(a, true) / float(a.len)
+    vb := variance(b, true) / float(b.len)
+    se := math.sqrt(va + vb)
+    if se <= 0.0 { return 0.0 }
+    (ma - mb) / se
+}
+
+pub fn chi_square_stat(observed: List<f64>, expected: List<f64>) -> f64 {
+    n := if observed.len < expected.len { observed.len } else { expected.len }
+    mut chi2 := 0.0
+    for i in 0..n {
+        if expected[i] > 0.0 {
+            d := observed[i] - expected[i]
+            chi2 += (d * d) / expected[i]
+        }
+    }
+    chi2
+}
+
+pub fn normal_pdf(x: f64, mu: f64 = 0.0, sigma: f64 = 1.0) -> f64 {
+    z := (x - mu) / sigma
+    math.exp(-0.5 * z * z) / (sigma * math.sqrt(2.0 * math.pi))
+}
+
+// Abramowitz & Stegun 7.1.26 rational approximation to erf(x) (max error ~1.5e-7).
+pub fn erf_approx(x: f64) -> f64 {
+    sign := if x < 0.0 { -1.0 } else { 1.0 }
+    ax := math.abs(x)
+    t := 1.0 / (1.0 + 0.3275911 * ax)
+    poly := ((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t
+    y := 1.0 - poly * math.exp(-ax * ax)
+    sign * y
+}
+
+pub fn normal_cdf(x: f64, mu: f64 = 0.0, sigma: f64 = 1.0) -> f64 {
+    z := (x - mu) / (sigma * math.sqrt(2.0))
+    0.5 * (1.0 + erf_approx(z))
+}

@@ -1,0 +1,6 @@
+[package]
+name = "codecaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Hex, RFC-4648 Base64, ROT13 & XOR stream encoding/decoding for Astez"

@@ -1,0 +1,6 @@
+[package]
+name = "numaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Numerical integration, polynomials, interpolation, primes, modular exponentiation & combinatorics for Astez"

@@ -1,0 +1,115 @@
+// bioaz.kmer — Packed 2-bit k-mer encoding (up to 31-mers in a single `i64`), canonical hashing & spectrum counting
+
+from bioaz.seq import base_to_2bit
+
+// Encodes `seq[start .. start + k]` into a packed 2-bit integer (`-1` if invalid/ambiguous).
+pub fn encode_kmer(seq: str, start: i64, k: i64) -> i64 {
+    if k <= 0 or k > 31 or start < 0 or start + k > seq.byte_len {
+        return -1
+    }
+    mut code: i64 := 0
+    for i in 0..k {
+        b := base_to_2bit(seq.byte_at(start + i))
+        if b < 0 { return -1 }
+        code = (code << 2) | b
+    }
+    code
+}
+
+// Computes the reverse-complement of a packed 2-bit `k`-mer in O(k) bit operations.
+pub fn revcomp_kmer(code: i64, k: i64) -> i64 {
+    mut rc: i64 := 0
+    mut x := code
+    for _ in 0..k {
+        comp := (x & 3) ^ 3
+        rc = (rc << 2) | comp
+        x = x >> 2
+    }
+    rc
+}
+
+// Returns `min(kmer, revcomp(kmer))` for strand-agnostic canonical k-mer representation.
+pub fn canonical_kmer(code: i64, k: i64) -> i64 {
+    rc := revcomp_kmer(code, k)
+    if code < rc { code } else { rc }
+}
+
+// Decodes a 2-bit packed `k`-mer integer back into an ACGT string.
+pub fn decode_kmer(code: i64, k: i64) -> str {
+    buf: List<u8> := []
+    mut shift := (k - 1) * 2
+    for _ in 0..k {
+        bits := (code >> shift) & 3
+        if bits == 0 { buf.push(65) }
+        elif bits == 1 { buf.push(67) }
+        elif bits == 2 { buf.push(71) }
+        else { buf.push(84) }
+        shift -= 2
+    }
+    bytes_to_str(buf)
+}
+
+// O(N) rolling-window canonical k-mer counter (`1 <= k <= 31`).
+pub fn count_kmers_canonical(seq: str, k: i64) -> Map<i64, i64> {
+    counts: Map<i64, i64> := #{}
+    if k <= 0 or k > 31 or seq.byte_len < k {
+        return counts
+    }
+    mask := (1 << (2 * k)) - 1
+    rev_shift := 2 * (k - 1)
+    mut fwd: i64 := 0
+    mut rev: i64 := 0
+    mut valid_run: i64 := 0
+
+    n := seq.byte_len
+    for i in 0..n {
+        b := base_to_2bit(seq.byte_at(i))
+        if b < 0 {
+            fwd = 0
+            rev = 0
+            valid_run = 0
+            continue
+        }
+        fwd = ((fwd << 2) | b) & mask
+        rev = (rev >> 2) | ((b ^ 3) << rev_shift)
+        valid_run += 1
+        if valid_run >= k {
+            canon := if fwd < rev { fwd } else { rev }
+            counts[canon] = counts.get(canon, 0) + 1
+        }
+    }
+    counts
+}
+
+// Aggregates canonical k-mer counts across a batch of sequences.
+pub fn count_kmers_batch(seqs: List<str>, k: i64) -> Map<i64, i64> {
+    counts: Map<i64, i64> := #{}
+    if k <= 0 or k > 31 {
+        return counts
+    }
+    mask := (1 << (2 * k)) - 1
+    rev_shift := 2 * (k - 1)
+    for s in seqs {
+        mut fwd: i64 := 0
+        mut rev: i64 := 0
+        mut valid_run: i64 := 0
+        n := s.byte_len
+        for i in 0..n {
+            b := base_to_2bit(s.byte_at(i))
+            if b < 0 {
+                fwd = 0
+                rev = 0
+                valid_run = 0
+                continue
+            }
+            fwd = ((fwd << 2) | b) & mask
+            rev = (rev >> 2) | ((b ^ 3) << rev_shift)
+            valid_run += 1
+            if valid_run >= k {
+                canon := if fwd < rev { fwd } else { rev }
+                counts[canon] = counts.get(canon, 0) + 1
+            }
+        }
+    }
+    counts
+}

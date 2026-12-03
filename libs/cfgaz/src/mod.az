@@ -1,0 +1,93 @@
+// cfgaz — INI & .env configuration parser
+
+pub type CfgEntry {
+    pub section: str
+    pub key: str
+    pub val: str
+}
+
+fn find_eq(s: str) -> i64 {
+    for i in 0..s.byte_len {
+        if s.byte_at(i) == 61 { return i }
+    }
+    -1
+}
+
+fn strip_quotes(s: str) -> str {
+    t := s.trim()
+    n := t.byte_len
+    if n >= 2 {
+        b0 := t.byte_at(0)
+        b1 := t.byte_at(n - 1)
+        if (b0 == 34 and b1 == 34) or (b0 == 39 and b1 == 39) {
+            return t.slice(1, n - 1)
+        }
+    }
+    t
+}
+
+pub fn parse_ini(text: str) -> List<CfgEntry> {
+    out: List<CfgEntry> := []
+    mut cur_sec := ""
+    for raw in text.split("\n") {
+        line := raw.trim()
+        if line.byte_len == 0 { continue }
+        b0 := line.byte_at(0)
+        if b0 == 35 or b0 == 59 { continue }
+        if b0 == 91 and line.ends_with("]") {
+            cur_sec = line.slice(1, line.byte_len - 1).trim()
+            continue
+        }
+        eq := find_eq(line)
+        if eq > 0 {
+            k := line.slice(0, eq).trim()
+            v := strip_quotes(line.slice(eq + 1, line.byte_len))
+            out.push(CfgEntry(cur_sec, k, v))
+        }
+    }
+    out
+}
+
+pub fn parse_dotenv(text: str) -> List<CfgEntry> {
+    out: List<CfgEntry> := []
+    for raw in text.split("\n") {
+        mut line := raw.trim()
+        if line.byte_len == 0 or line.byte_at(0) == 35 { continue }
+        if line.starts_with("export ") {
+            line = line.slice(7, line.byte_len).trim()
+        }
+        eq := find_eq(line)
+        if eq > 0 {
+            k := line.slice(0, eq).trim()
+            v := strip_quotes(line.slice(eq + 1, line.byte_len))
+            out.push(CfgEntry("", k, v))
+        }
+    }
+    out
+}
+
+pub fn cfg_get(entries: List<CfgEntry>, section: str, key: str, fallback: str = "") -> str {
+    mut i := entries.len - 1
+    while i >= 0 {
+        e := entries[i]
+        if e.section == section and e.key == key {
+            return e.val
+        }
+        i -= 1
+    }
+    fallback
+}
+
+pub fn cfg_has(entries: List<CfgEntry>, section: str, key: str) -> bool {
+    for e in entries {
+        if e.section == section and e.key == key { return true }
+    }
+    false
+}
+
+pub fn parse_bool_str(s: str, fallback: bool = false) -> bool {
+    low := s.trim().lower()
+    if low == "true" or low == "1" or low == "yes" or low == "on" { return true }
+    if low == "false" or low == "0" or low == "no" or low == "off" { return false }
+    fallback
+}

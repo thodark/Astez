@@ -1,0 +1,6 @@
+[package]
+name = "geoaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "2D computational geometry, polygon area, point-in-polygon, convex hull & Haversine geodesy for Astez"

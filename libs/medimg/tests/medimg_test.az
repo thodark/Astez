@@ -1,0 +1,28 @@
+from medimg import Image2D, make_image, mean_intensity, invert_image, threshold_binary, otsu_threshold, box_blur_3x3, sobel_edge_magnitude, contrast_stretch
+
+fn test_image_filters_and_otsu() {
+    mut img := make_image(4, 4, 20.0)
+    img.set_px(2, 2, 220.0)
+    img.set_px(2, 3, 220.0)
+    img.set_px(3, 2, 220.0)
+    img.set_px(3, 3, 220.0)
+    assert(img.get_px(2, 2) == 220.0, "pixel set/get")
+
+    th := otsu_threshold(img)
+    assert(th >= 20.0 and th < 220.0, "Otsu threshold separates bimodal intensities")
+
+    bin_img := threshold_binary(img, th, 1.0)
+    assert(bin_img.get_px(0, 0) == 0.0 and bin_img.get_px(3, 3) == 1.0, "binary mask")
+
+    inv := invert_image(img, 255.0)
+    assert(inv.get_px(0, 0) == 235.0, "invert")
+
+    edges := sobel_edge_magnitude(img)
+    assert(edges.get_px(1, 1) > 100.0, "Sobel edge near bright quadrant")
+
+    blurred := box_blur_3x3(img)
+    assert(mean_intensity(blurred) > 20.0, "blurred mean")
+
+    stretched := contrast_stretch(img)
+    assert(stretched.get_px(0, 0) == 0.0 and stretched.get_px(3, 3) == 255.0, "contrast stretch")
+}

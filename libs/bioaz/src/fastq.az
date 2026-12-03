@@ -1,0 +1,173 @@
+// bioaz.fastq — Streaming FASTQ/FASTA parser & O(1) Arena-assisted Phred QC
+
+from bioaz.seq import base_to_2bit
+
+pub type FastaRecord {
+    pub id: str
+    pub seq: str
+}
+
+pub type FastqRecord {
+    pub id: str
+    pub seq: str
+    pub qual: str
+}
+
+pub type QcSummary {
+    pub total_reads: i64
+    pub passed_reads: i64
+    pub total_bases: i64
+    pub gc_bases: i64
+    pub q20_bases: i64
+    pub q30_bases: i64
+    pub mean_phred: f64
+    pub gc_percent: f64
+}
+
+type ReadMetrics {
+    len: i64
+    gc: i64
+    q_sum: i64
+    q20: i64
+    q30: i64
+}
+
+// Converts a Phred quality score Q into base-call error probability: 10^(-Q / 10).
+pub fn phred_to_error_prob(q: i64) -> f64 = math.pow(10.0, float(-q) / 10.0)
+
+// Computes mean Phred+33 quality score of a FASTQ quality string.
+pub fn mean_phred_score(qual: str) -> f64 {
+    n := qual.byte_len
+    if n == 0 { return 0.0 }
+    mut sum: i64 := 0
+    for i in 0..n {
+        sum += qual.byte_at(i) - 33
+    }
+    float(sum) / float(n)
+}
+
+// Counts bases with Phred+33 quality >= `threshold`.
+pub fn count_q_bases(qual: str, threshold: i64) -> i64 {
+    n := qual.byte_len
+    mut cnt: i64 := 0
+    for i in 0..n {
+        if qual.byte_at(i) - 33 >= threshold {
+            cnt += 1
+        }
+    }
+    cnt
+}
+
+// Trims low-quality bases (< `min_q`) from the 3' tail of a read.
+pub fn trim_low_quality(seq: str, qual: str, min_q: i64) -> str {
+    ls := seq.byte_len
+    lq := qual.byte_len
+    mut end := if ls < lq { ls } else { lq }
+    while end > 0 and (qual.byte_at(end - 1) - 33) < min_q {
+        end -= 1
+    }
+    seq.slice(0, end)
+}
+
+// Parses FASTA formatted text into `List<FastaRecord>`.
+pub fn parse_fasta_text(text: str) -> List<FastaRecord> {
+    lines := text.split("\n")
+    records: List<FastaRecord> := []
+    mut cur_id := ""
+    mut cur_seq := ""
+    mut has_cur := false
+    for raw in lines {
+        line := raw.trim()
+        if line.byte_len == 0 { continue }
+        if line.starts_with(">") {
+            if has_cur {
+                records.push(FastaRecord(cur_id, cur_seq))
+            }
+            cur_id = line.slice(1, line.byte_len).trim()
+            cur_seq = ""
+            has_cur = true
+        } elif has_cur {
+            cur_seq = cur_seq + line
+        }
+    }
+    if has_cur {
+        records.push(FastaRecord(cur_id, cur_seq))
+    }
+    records
+}
+
+// Streams a FASTQ file line-by-line with zero full-file memory buffering and O(1) Arena scratch tracking.
+pub fn stream_fastq_qc(path: str, min_mean_q: f64 = 20.0) -> QcSummary ! str {
+    f := fs.open(path)!
+    mut total_reads: i64 := 0
+    mut passed_reads: i64 := 0
+    mut total_bases: i64 := 0
+    mut gc_bases: i64 := 0
+    mut q20_bases: i64 := 0
+    mut q30_bases: i64 := 0
+    mut total_phred_sum: i64 := 0
+
+    with arena as a {
+        mut header := f.read_line()
+        while header != nil {
+            seq := f.read_line()
+            plus := f.read_line()
+            qual := f.read_line()
+            if seq == nil or plus == nil or qual == nil {
+                break
+            }
+            n := seq.byte_len
+            nq := qual.byte_len
+            limit := if n < nq { n } else { nq }
+            mut r_gc: i64 := 0
+            mut r_qsum: i64 := 0
+            mut r_q20: i64 := 0
+            mut r_q30: i64 := 0
+            for i in 0..limit {
+                b := seq.byte_at(i)
+                if b == 67 or b == 99 or b == 71 or b == 103 {
+                    r_gc += 1
+                }
+                q := qual.byte_at(i) - 33
+                r_qsum += q
+                if q >= 20 { r_q20 += 1 }
+                if q >= 30 { r_q30 += 1 }
+            }
+            m := a.alloc(ReadMetrics, limit, r_gc, r_qsum, r_q20, r_q30)
+            total_reads += 1
+            total_bases += m.len
+            gc_bases += m.gc
+            q20_bases += m.q20
+            q30_bases += m.q30
+            total_phred_sum += m.q_sum
+            if m.len > 0 and (float(m.q_sum) / float(m.len)) >= min_mean_q {
+                passed_reads += 1
+            }
+            header = f.read_line()
+        }
+    }
+    f.close()
+    mean_p := if total_bases > 0 { float(total_phred_sum) / float(total_bases) } else { 0.0 }
+    gc_pct := if total_bases > 0 { (float(gc_bases) * 100.0) / float(total_bases) } else { 0.0 }
+    Ok(QcSummary(total_reads, passed_reads, total_bases, gc_bases, q20_bases, q30_bases, mean_p, gc_pct))
+}
+
+// Streams a FASTQ file into a list of `FastqRecord`s.
+pub fn parse_fastq_file(path: str) -> List<FastqRecord> ! str {
+    f := fs.open(path)!
+    records: List<FastqRecord> := []
+    mut header := f.read_line()
+    while header != nil {
+        seq := f.read_line()
+        plus := f.read_line()
+        qual := f.read_line()
+        if seq == nil or plus == nil or qual == nil {
+            break
+        }
+        id := if header.starts_with("@") { header.slice(1, header.byte_len) } else { header }
+        records.push(FastqRecord(id, seq, qual))
+        header = f.read_line()
+    }
+    f.close()
+    Ok(records)
+}

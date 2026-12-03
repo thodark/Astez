@@ -1,0 +1,6 @@
+[package]
+name = "signalaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "1D digital signal processing, ECG/EEG peak detection, heart rate BPM, Hann window & DFT for Astez"

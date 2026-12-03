@@ -1,0 +1,30 @@
+from linalg import Vec3, Matrix, mat_zeros, mat_identity, mat_get, mat_set, mat_add, mat_scale, mat_transpose, mat_mul, mat_vec_mul, mat_trace, mat_det_3x3, solve_linear_gauss
+
+fn test_vec3_and_matrix() {
+    i := Vec3(1.0, 0.0, 0.0)
+    j := Vec3(0.0, 1.0, 0.0)
+    k := i.cross(j)
+    assert(k.x == 0.0 and k.y == 0.0 and k.z == 1.0, "i x j = k")
+    assert(Vec3(3.0, 4.0, 0.0).norm() == 5.0, "3-4-5 norm")
+    assert(Vec3(3.0, 4.0, 0.0).normalize().x > 0.59, "normalize")
+    assert(i.add(j).dist(Vec3(1.0, 1.0, 0.0)) < 1e-9, "add/dist")
+
+    id := mat_identity(3)
+    assert(mat_trace(id) == 3.0, "trace(I3)=3")
+    assert(mat_det_3x3(id) == 1.0, "det(I3)=1")
+
+    a := Matrix(2, 2, [2.0, 1.0, 5.0, 3.0])
+    b := Matrix(2, 2, [3.0, -1.0, -5.0, 2.0])
+    prod := mat_mul(a, b)
+    assert(mat_get(prod, 0, 0) == 1.0 and mat_get(prod, 0, 1) == 0.0 and mat_get(prod, 1, 1) == 1.0, "A * A^-1 = I")
+
+    tr := mat_transpose(Matrix(2, 3, [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]))
+    assert(tr.rows == 3 and tr.cols == 2 and mat_get(tr, 1, 0) == 2.0, "transpose")
+
+    sol := solve_linear_gauss(Matrix(2, 2, [2.0, 1.0, 1.0, 3.0]), [5.0, 5.0])!
+    // 2x + y = 5, x + 3y = 5 -> x=2, y=1
+    assert(sol[0] > 1.999 and sol[0] < 2.001, "x = 2")
+    assert(sol[1] > 0.999 and sol[1] < 1.001, "y = 1")
+    mv := mat_vec_mul(Matrix(2, 2, [2.0, 1.0, 1.0, 3.0]), sol)
+    assert(mv[0] > 4.999 and mv[1] > 4.999, "A*x = b")
+}

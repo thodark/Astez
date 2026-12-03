@@ -1,0 +1,138 @@
+// compressaz — Byte RLE, Burrows-Wheeler Transform (BWT) & Move-To-Front (MTF)
+
+pub fn rle_compress(data: List<u8>) -> List<u8> {
+    out: List<u8> := []
+    n := data.len
+    mut i: i64 := 0
+    while i < n {
+        val := data[i]
+        mut run: i64 := 1
+        while i + run < n and data[i + run] == val and run < 255 {
+            run += 1
+        }
+        out.push(run)
+        out.push(val)
+        i += run
+    }
+    out
+}
+
+pub fn rle_decompress(data: List<u8>) -> List<u8> {
+    out: List<u8> := []
+    n := data.len
+    mut i: i64 := 0
+    while i + 1 < n {
+        cnt := data[i]
+        val := data[i + 1]
+        for _ in 0..cnt {
+            out.push(val)
+        }
+        i += 2
+    }
+    out
+}
+
+fn cmp_rotations(s: str, n: i64, a: i64, b: i64) -> i64 {
+    for off in 0..n {
+        ba := s.byte_at((a + off) % n)
+        bb := s.byte_at((b + off) % n)
+        if ba < bb { return -1 }
+        if ba > bb { return 1 }
+    }
+    0
+}
+
+// Burrows-Wheeler Transform using byte `1` (`\x01`) as unique end-of-string sentinel.
+pub fn bwt_transform(s: str) -> str {
+    src := s + chr(1)
+    n := src.byte_len
+    rots: List<i64> := []
+    for i in 0..n { rots.push(i) }
+    for i in 1..n {
+        key := rots[i]
+        mut j := i - 1
+        while j >= 0 and cmp_rotations(src, n, rots[j], key) > 0 {
+            rots[j + 1] = rots[j]
+            j -= 1
+        }
+        rots[j + 1] = key
+    }
+    buf: List<u8> := []
+    for r in rots {
+        buf.push(src.byte_at((r - 1 + n) % n))
+    }
+    bytes_to_str(buf)
+}
+
+// O(N) BWT inverse via LF-mapping.
+pub fn bwt_inverse(bwt: str) -> str {
+    n := bwt.byte_len
+    if n == 0 { return "" }
+    counts: List<i64> := []
+    for _ in 0..256 { counts.push(0) }
+    ranks: List<i64> := []
+    mut sentinel_row: i64 := 0
+    for i in 0..n {
+        b := bwt.byte_at(i)
+        if b == 1 { sentinel_row = i }
+        ranks.push(counts[b])
+        counts[b] = counts[b] + 1
+    }
+    first_occ: List<i64> := []
+    mut total: i64 := 0
+    for c in 0..256 {
+        first_occ.push(total)
+        total += counts[c]
+    }
+    rev_buf: List<u8> := []
+    mut row := sentinel_row
+    for _ in 0..(n - 1) {
+        c := bwt.byte_at(row)
+        row = first_occ[c] + ranks[row]
+        ch := bwt.byte_at(row)
+        if ch != 1 { rev_buf.push(ch) }
+    }
+    out_buf: List<u8> := []
+    mut k := rev_buf.len - 1
+    while k >= 0 {
+        out_buf.push(rev_buf[k])
+        k -= 1
+    }
+    bytes_to_str(out_buf)
+}
+
+pub fn mtf_encode(s: str) -> List<i64> {
+    table: List<i64> := []
+    for c in 0..256 { table.push(c) }
+    codes: List<i64> := []
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        mut pos: i64 := 0
+        while pos < 256 and table[pos] != b { pos += 1 }
+        codes.push(pos)
+        mut j := pos
+        while j > 0 {
+            table[j] = table[j - 1]
+            j -= 1
+        }
+        table[0] = b
+    }
+    codes
+}
+
+pub fn mtf_decode(codes: List<i64>) -> str {
+    table: List<i64> := []
+    for c in 0..256 { table.push(c) }
+    buf: List<u8> := []
+    for idx in codes {
+        b := table[idx]
+        buf.push(b)
+        mut j := idx
+        while j > 0 {
+            table[j] = table[j - 1]
+            j -= 1
+        }
+        table[0] = b
+    }
+    bytes_to_str(buf)
+}

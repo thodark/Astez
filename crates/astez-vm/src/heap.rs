@@ -1,9 +1,21 @@
 use std::collections::HashMap;
 use std::fmt::Write;
+use std::fs::File;
+use std::io::BufReader;
+use std::sync::{Arc, Mutex};
 
 use crate::concurrency::{ChannelHandle, TaskHandle};
 use crate::value::{ObjId, Value};
 use crate::vm::{RuntimeError, Vm};
+
+#[derive(Clone)]
+pub struct FileReaderHandle(pub Arc<Mutex<Option<BufReader<File>>>>);
+
+impl std::fmt::Debug for FileReaderHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "<file>")
+    }
+}
 
 pub type NativeFnPtr = fn(&mut Vm, &[Value]) -> Result<Value, RuntimeError>;
 
@@ -78,6 +90,14 @@ pub enum HeapObj {
     ArenaHandle(usize),
     Channel(ChannelHandle),
     Task(TaskHandle),
+    FileReader(FileReaderHandle),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum MapKey {
+    Bits(u64),
+    Int(i64),
+    Str(String),
 }
 
 /// Deterministic slab-backed heap with free-list recycling, O(1) `with arena` bulk regions,
@@ -87,6 +107,7 @@ pub struct Heap {
     objects: Vec<Option<HeapObj>>,
     free_list: Vec<u32>,
     arena_regions: Vec<Vec<ObjId>>,
+    map_indices: HashMap<ObjId, HashMap<MapKey, usize>>,
     live_count: usize,
     reclaimed_count: usize,
     gc_threshold: usize,
@@ -99,6 +120,7 @@ impl Heap {
             objects: Vec::with_capacity(256),
             free_list: Vec::new(),
             arena_regions: Vec::new(),
+            map_indices: HashMap::new(),
             live_count: 0,
             reclaimed_count: 0,
             gc_threshold: 4096,
@@ -234,6 +256,7 @@ impl Heap {
         for idx in 0..len {
             if !marked[idx] && self.objects[idx].is_some() {
                 self.objects[idx] = None;
+                self.map_indices.remove(&ObjId(idx as u32));
                 self.free_list.push(idx as u32);
                 self.live_count = self.live_count.saturating_sub(1);
                 self.reclaimed_count += 1;
@@ -290,6 +313,7 @@ impl Heap {
             let idx = id.0 as usize;
             if let Some(slot) = self.objects.get_mut(idx) {
                 if slot.take().is_some() {
+                    self.map_indices.remove(&id);
                     self.free_list.push(id.0);
                     self.live_count = self.live_count.saturating_sub(1);
                     self.reclaimed_count += 1;
@@ -355,6 +379,108 @@ impl Heap {
         }
     }
 
+    #[inline]
+    pub fn make_map_key(&self, v: Value) -> MapKey {
+        if let Some(i) = self.as_int(v) {
+            return MapKey::Int(i);
+        }
+        if let Some(s) = self.as_str(v) {
+            return MapKey::Str(s.to_string());
+        }
+        MapKey::Bits(v.raw_bits())
+    }
+
+    /// Looks up a key in a `HeapObj::Map`, building an O(1) hash index automatically for maps > 32 entries.
+    pub fn map_find(&mut self, map_id: ObjId, key: Value) -> Option<Value> {
+        let len = match self.get(map_id) {
+            HeapObj::Map(entries) => entries.len(),
+            _ => return None,
+        };
+        if len <= 32 {
+            if let HeapObj::Map(entries) = self.get(map_id) {
+                for &(k, v) in entries {
+                    if self.values_equal(k, key) {
+                        return Some(v);
+                    }
+                }
+            }
+            return None;
+        }
+        if !self.map_indices.contains_key(&map_id) {
+            let mut idx_map = HashMap::with_capacity(len * 2);
+            if let Some(HeapObj::Map(entries)) = self.objects[map_id.0 as usize].as_ref() {
+                for (i, &(k, _)) in entries.iter().enumerate() {
+                    idx_map.insert(self.make_map_key(k), i);
+                }
+            }
+            self.map_indices.insert(map_id, idx_map);
+        }
+        let mk = self.make_map_key(key);
+        let pos = self.map_indices.get(&map_id).and_then(|m| m.get(&mk).copied());
+        pos.and_then(|p| match self.get(map_id) {
+            HeapObj::Map(entries) => entries.get(p).map(|&(_, v)| v),
+            _ => None,
+        })
+    }
+
+    /// Inserts or updates a key-value pair in a `HeapObj::Map` in O(1) amortized time.
+    pub fn map_set(&mut self, map_id: ObjId, key: Value, val: Value) {
+        let len = match self.get(map_id) {
+            HeapObj::Map(entries) => entries.len(),
+            _ => return,
+        };
+        if len < 32 && !self.map_indices.contains_key(&map_id) {
+            let mut found = None;
+            if let HeapObj::Map(entries) = self.get(map_id) {
+                for (i, &(k, _)) in entries.iter().enumerate() {
+                    if self.values_equal(k, key) {
+                        found = Some(i);
+                        break;
+                    }
+                }
+            }
+            if let HeapObj::Map(entries) = self.get_mut(map_id) {
+                if let Some(pos) = found {
+                    entries[pos].1 = val;
+                } else {
+                    entries.push((key, val));
+                }
+            }
+            return;
+        }
+        if !self.map_indices.contains_key(&map_id) {
+            let mut idx_map = HashMap::with_capacity(len * 2 + 8);
+            if let Some(HeapObj::Map(entries)) = self.objects[map_id.0 as usize].as_ref() {
+                for (i, &(k, _)) in entries.iter().enumerate() {
+                    idx_map.insert(self.make_map_key(k), i);
+                }
+            }
+            self.map_indices.insert(map_id, idx_map);
+        }
+        let mk = self.make_map_key(key);
+        let existing = self.map_indices.get(&map_id).and_then(|m| m.get(&mk).copied());
+        if let Some(pos) = existing {
+            if let HeapObj::Map(entries) = self.get_mut(map_id) {
+                entries[pos].1 = val;
+            }
+        } else {
+            let new_idx = if let HeapObj::Map(entries) = self.get_mut(map_id) {
+                let idx = entries.len();
+                entries.push((key, val));
+                idx
+            } else {
+                return;
+            };
+            if let Some(m) = self.map_indices.get_mut(&map_id) {
+                m.insert(mk, new_idx);
+            }
+        }
+    }
+
+    pub fn map_invalidate(&mut self, map_id: ObjId) {
+        self.map_indices.remove(&map_id);
+    }
+
     pub fn type_name(&self, v: Value) -> String {
         if v.is_nil() {
             return "nil".into();
@@ -394,6 +520,7 @@ impl Heap {
                 HeapObj::ArenaHandle(_) => "Arena".into(),
                 HeapObj::Channel(_) => "Channel".into(),
                 HeapObj::Task(_) => "Task".into(),
+                HeapObj::FileReader(_) => "File".into(),
             };
         }
         "unknown".into()
@@ -405,6 +532,9 @@ impl Heap {
                 return !fa.is_nan();
             }
             return true;
+        }
+        if let (Some(ia), Some(ib)) = (self.as_int(a), self.as_int(b)) {
+            return ia == ib;
         }
         if let (Some(fa), Some(fb)) = (self.as_number_f64(a), self.as_number_f64(b)) {
             return fa == fb;
@@ -549,6 +679,7 @@ impl Heap {
                 HeapObj::ArenaHandle(idx) => format!("<arena#{}>", idx),
                 HeapObj::Channel(_) => "<channel>".into(),
                 HeapObj::Task(_) => "<task>".into(),
+                HeapObj::FileReader(_) => "<file>".into(),
             };
         }
         "<unknown>".into()

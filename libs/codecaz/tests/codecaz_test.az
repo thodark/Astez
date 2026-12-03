@@ -1,0 +1,16 @@
+from codecaz import hex_encode, hex_decode, base64_encode, base64_decode, rot13, xor_cipher
+
+fn test_codecs() {
+    hx := hex_encode("Astez!")
+    assert(hx == "417374657a21", "hex encode")
+    assert(hex_decode(hx)! == "Astez!", "hex decode")
+
+    assert(base64_encode("Man") == "TWFu", "RFC4648 Man")
+    assert(base64_encode("Ma") == "TWE=", "RFC4648 Ma")
+    assert(base64_encode("M") == "TQ==", "RFC4648 M")
+    assert(base64_decode("SGVsbG8gQmlvQVo=") ! == "Hello BioAZ", "base64 decode")
+
+    assert(rot13(rot13("AstezBio2026")) == "AstezBio2026", "rot13 involution")
+    enc := xor_cipher("ATGC", "key")
+    assert(xor_cipher(enc, "key") == "ATGC", "XOR roundtrip")
+}

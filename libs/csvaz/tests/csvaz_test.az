@@ -1,0 +1,17 @@
+from csvaz import CsvRow, parse_csv_line, parse_csv, parse_tsv, encode_csv_row, csv_column
+
+fn test_csv_and_tsv() {
+    flds := parse_csv_line("gene1,\"hello, \"\"world\"\"\",42")
+    assert(flds.len == 3 and flds[0] == "gene1" and flds[1] == "hello, \"world\"" and flds[2] == "42", "RFC-4180 quotes")
+
+    rows := parse_csv("id,score\nBRCA1,99\nTP53,88\n")
+    assert(rows.len == 3, "3 CSV rows")
+    col := csv_column(rows, 0)
+    assert(col[1] == "BRCA1" and col[2] == "TP53", "column extract")
+
+    trows := parse_tsv("chr1\t100\t200\n")
+    assert(trows.len == 1 and trows[0].fields[2] == "200", "TSV parse")
+
+    enc := encode_csv_row(["a", "b,c", "d\"e"])
+    assert(enc == "a,\"b,c\",\"d\"\"e\"", "CSV encode")
+}

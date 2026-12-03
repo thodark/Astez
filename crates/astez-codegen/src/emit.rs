@@ -38,7 +38,7 @@ struct EnumMeta {
 #[derive(Debug, Clone)]
 struct FnSig {
     c_name: String,
-    params: Vec<(String, CType, bool)>,
+    params: Vec<(String, CType, bool, Option<Expr>)>,
     ret: CType,
     is_extern: bool,
     self_by_ptr: bool,
@@ -191,7 +191,12 @@ impl CEmitter {
                     let _ = writeln!(self.out, "    {} {};", cty.to_c(), Self::c_ident(&f.name.name));
                     fmeta.push((f.name.name.clone(), cty, f.default.clone()));
                 }
-                let _ = writeln!(self.out, "}} Az_{};\n", name.name);
+                let _ = writeln!(self.out, "}} Az_{};", name.name);
+                let _ = writeln!(
+                    self.out,
+                    "AZ_DEF_LIST(AzList_Az_{0}, Az_{0})\n",
+                    name.name
+                );
                 self.structs.insert(name.name.clone(), StructMeta { fields: fmeta });
             }
         }
@@ -273,7 +278,7 @@ impl CEmitter {
                     params,
                     return_ty,
                 } => {
-                    let ps: Vec<(String, CType, bool)> = params
+                    let ps: Vec<(String, CType, bool, Option<Expr>)> = params
                         .iter()
                         .map(|p| {
                             let ty = p
@@ -281,7 +286,7 @@ impl CEmitter {
                                 .as_ref()
                                 .map(|t| CType::from_ast(t, &self.enum_names))
                                 .unwrap_or(CType::I64);
-                            (p.name.name.clone(), ty, p.is_mut)
+                            (p.name.name.clone(), ty, p.is_mut, p.default.clone())
                         })
                         .collect();
                     let ret = return_ty
@@ -341,7 +346,7 @@ impl CEmitter {
                     if !is_libc_builtin {
                         let pstr: Vec<String> = ps
                             .iter()
-                            .map(|(pn, pt, _)| format!("{} {}", pt.to_c(), Self::c_ident(pn)))
+                            .map(|(pn, pt, _, _)| format!("{} {}", pt.to_c(), Self::c_ident(pn)))
                             .collect();
                         let param_list = if pstr.is_empty() {
                             "void".into()
@@ -407,7 +412,7 @@ impl CEmitter {
                     ..
                 } => {
                     let hints = call_arg_hints.get(&name.name);
-                    let ps: Vec<(String, CType, bool)> = params
+                    let ps: Vec<(String, CType, bool, Option<Expr>)> = params
                         .iter()
                         .enumerate()
                         .map(|(i, p)| {
@@ -417,7 +422,7 @@ impl CEmitter {
                                 .map(|t| CType::from_ast(t, &self.enum_names))
                                 .or_else(|| hints.and_then(|h| h.get(i).cloned()))
                                 .unwrap_or(CType::I64);
-                            (p.name.name.clone(), ty, p.is_mut)
+                            (p.name.name.clone(), ty, p.is_mut, p.default.clone())
                         })
                         .collect();
                     let ret = return_ty
@@ -457,7 +462,7 @@ impl CEmitter {
                                     .first()
                                     .map(|p| p.name.name == "self" && p.is_mut)
                                     .unwrap_or(false);
-                                let ps: Vec<(String, CType, bool)> = params
+                                let ps: Vec<(String, CType, bool, Option<Expr>)> = params
                                     .iter()
                                     .map(|p| {
                                         if p.name.name == "self" {
@@ -466,14 +471,14 @@ impl CEmitter {
                                             } else {
                                                 CType::Struct(tname.name.clone())
                                             };
-                                            ("self".into(), st, p.is_mut)
+                                            ("self".into(), st, p.is_mut, None)
                                         } else {
                                             let ty = p
                                                 .ty
                                                 .as_ref()
                                                 .map(|t| CType::from_ast(t, &self.enum_names))
                                                 .unwrap_or(CType::I64);
-                                            (p.name.name.clone(), ty, p.is_mut)
+                                            (p.name.name.clone(), ty, p.is_mut, p.default.clone())
                                         }
                                     })
                                     .collect();
@@ -680,7 +685,7 @@ impl CEmitter {
         hints
     }
 
-    fn infer_fn_return_type(&self, params: &[(String, CType, bool)], body: &FnBody) -> CType {
+    fn infer_fn_return_type(&self, params: &[(String, CType, bool, Option<Expr>)], body: &FnBody) -> CType {
         match body {
             FnBody::Expr(e) => self.quick_infer_expr(e, params),
             FnBody::Block(blk) => {
@@ -702,7 +707,7 @@ impl CEmitter {
         }
     }
 
-    fn quick_infer_expr(&self, expr: &Expr, params: &[(String, CType, bool)]) -> CType {
+    fn quick_infer_expr(&self, expr: &Expr, params: &[(String, CType, bool, Option<Expr>)]) -> CType {
         match &expr.kind {
             ExprKind::Literal(Literal::Int(_)) => CType::I64,
             ExprKind::Literal(Literal::Float(_)) => CType::F64,
@@ -711,8 +716,8 @@ impl CEmitter {
             ExprKind::Literal(Literal::Char(_)) => CType::Char,
             ExprKind::Ident(id) => params
                 .iter()
-                .find(|(n, _, _)| n == &id.name)
-                .map(|(_, t, _)| t.clone())
+                .find(|(n, _, _, _)| n == &id.name)
+                .map(|(_, t, _, _)| t.clone())
                 .unwrap_or(CType::I64),
             ExprKind::Call { callee, args } => {
                 if let ExprKind::Ident(id) = &callee.kind {
@@ -759,7 +764,7 @@ impl CEmitter {
         let params_str: Vec<String> = sig
             .params
             .iter()
-            .map(|(n, t, _)| format!("{} {}", t.to_c(), Self::c_ident(n)))
+            .map(|(n, t, _, _)| format!("{} {}", t.to_c(), Self::c_ident(n)))
             .collect();
         let ps = if params_str.is_empty() {
             "void".to_string()
@@ -778,7 +783,7 @@ impl CEmitter {
         self.current_self_is_ptr = sig.self_by_ptr;
         self.current_self_type = self_type;
 
-        for (pname, pty, _) in &sig.params {
+        for (pname, pty, _, _) in &sig.params {
             self.define_var(pname, pty.clone());
         }
 
@@ -792,18 +797,7 @@ impl CEmitter {
                 }
             }
             FnBody::Block(block) => {
-                let len = block.stmts.len();
-                for (idx, stmt) in block.stmts.iter().enumerate() {
-                    let is_last = idx + 1 == len;
-                    if is_last && sig.ret != CType::Void {
-                        if let StmtKind::ExprStmt(expr) = &stmt.kind {
-                            let (code, _) = self.emit_expr(expr);
-                            self.writeln_indented(&format!("return {};", code));
-                            continue;
-                        }
-                    }
-                    self.emit_stmt(stmt);
-                }
+                self.emit_block_stmts(block, sig.ret != CType::Void);
             }
         }
 
@@ -814,11 +808,191 @@ impl CEmitter {
         self.out.push_str("}\n\n");
     }
 
+    fn emit_block_stmts(&mut self, block: &Block, is_tail: bool) {
+        let len = block.stmts.len();
+        for (idx, stmt) in block.stmts.iter().enumerate() {
+            if is_tail && idx + 1 == len {
+                self.emit_tail_stmt(stmt);
+            } else {
+                self.emit_stmt(stmt);
+            }
+        }
+    }
+
+    fn emit_tail_stmt(&mut self, stmt: &Stmt) {
+        match &stmt.kind {
+            StmtKind::ExprStmt(expr) => {
+                if let ExprKind::Call { callee, args } = &expr.kind {
+                    if let ExprKind::Ident(id) = &callee.kind {
+                        if id.name == "print" {
+                            self.emit_print_stmt(args);
+                            return;
+                        }
+                    }
+                }
+                let (code, ty) = self.emit_expr(expr);
+                if !code.is_empty() {
+                    if ty == CType::Void {
+                        self.writeln_indented(&format!("{};", code));
+                    } else {
+                        self.writeln_indented(&format!("return {};", code));
+                    }
+                }
+            }
+            StmtKind::If {
+                condition,
+                then_block,
+                elif_branches,
+                else_block,
+            } => self.emit_if_stmt(condition, then_block, elif_branches, else_block, true),
+            StmtKind::Match { subject, arms } => self.emit_match_stmt(subject, arms, true),
+            _ => self.emit_stmt(stmt),
+        }
+    }
+
+    fn emit_if_stmt(
+        &mut self,
+        condition: &Expr,
+        then_block: &Block,
+        elif_branches: &[(Expr, Block)],
+        else_block: &Option<Block>,
+        is_tail: bool,
+    ) {
+        let (cond, _) = self.emit_expr(condition);
+        self.writeln_indented(&format!("if ({}) {{", cond));
+        self.indent += 1;
+        self.push_scope();
+        self.emit_block_stmts(then_block, is_tail);
+        self.pop_scope();
+        self.indent -= 1;
+
+        for (ec, eb) in elif_branches {
+            let (econd, _) = self.emit_expr(ec);
+            self.writeln_indented(&format!("}} else if ({}) {{", econd));
+            self.indent += 1;
+            self.push_scope();
+            self.emit_block_stmts(eb, is_tail);
+            self.pop_scope();
+            self.indent -= 1;
+        }
+
+        if let Some(else_blk) = else_block {
+            self.writeln_indented("} else {");
+            self.indent += 1;
+            self.push_scope();
+            self.emit_block_stmts(else_blk, is_tail);
+            self.pop_scope();
+            self.indent -= 1;
+        }
+        self.writeln_indented("}");
+    }
+
+    fn emit_match_stmt(&mut self, subject: &Expr, arms: &[MatchArm], is_tail: bool) {
+        let (subj_code, subj_ty) = self.emit_expr(subject);
+        let subj_var = self.next_tmp("match");
+        self.writeln_indented("{");
+        self.indent += 1;
+        self.writeln_indented(&format!(
+            "{} {} = {};",
+            subj_ty.to_c(),
+            subj_var,
+            subj_code
+        ));
+        let mut first = true;
+        for arm in arms {
+            let prefix = if first { "if" } else { "} else if" };
+            first = false;
+            let (cond, bindings) =
+                self.build_match_cond(&arm.pattern, &subj_var, &subj_ty, &arm.guard);
+            self.writeln_indented(&format!("{} ({}) {{", prefix, cond));
+            self.indent += 1;
+            self.push_scope();
+            for (bname, bty, bexpr) in bindings {
+                self.define_var(&bname, bty.clone());
+                self.writeln_indented(&format!(
+                    "{} {} = {};",
+                    bty.to_c(),
+                    Self::c_ident(&bname),
+                    bexpr
+                ));
+            }
+            match &arm.body {
+                MatchArmBody::Expr(e) => {
+                    if let ExprKind::Call { callee, args } = &e.kind {
+                        if let ExprKind::Ident(id) = &callee.kind {
+                            if id.name == "print" {
+                                self.emit_print_stmt(args);
+                                self.pop_scope();
+                                self.indent -= 1;
+                                continue;
+                            }
+                        }
+                    }
+                    let (c, ty) = self.emit_expr(e);
+                    if !c.is_empty() {
+                        if is_tail && ty != CType::Void {
+                            self.writeln_indented(&format!("return {};", c));
+                        } else {
+                            self.writeln_indented(&format!("{};", c));
+                        }
+                    }
+                }
+                MatchArmBody::Block(b) => {
+                    self.emit_block_stmts(b, is_tail);
+                }
+            }
+            self.pop_scope();
+            self.indent -= 1;
+        }
+        if !first {
+            self.writeln_indented("}");
+        }
+        self.indent -= 1;
+        self.writeln_indented("}");
+    }
+
     fn emit_stmt(&mut self, stmt: &Stmt) {
         match &stmt.kind {
             StmtKind::VarDecl {
                 pattern, ty, value, ..
             } => {
+                // Dynamic map literal initialization: `m := #{}` or `m: Map<i64, i64> := #{ "a": 1 }`
+                if let ExprKind::Map(entries) = &value.kind {
+                    if let PatternKind::Ident(id) = &pattern.kind {
+                        let explicit_map = ty
+                            .as_ref()
+                            .map(|t| CType::from_ast(t, &self.enum_names));
+                        let (k_ty, v_ty) = match explicit_map {
+                            Some(CType::Map(k, v)) => (*k, *v),
+                            _ => {
+                                if let Some((k0, v0)) = entries.first() {
+                                    let (_, kt) = self.emit_expr(k0);
+                                    let (_, vt) = self.emit_expr(v0);
+                                    (kt, vt)
+                                } else {
+                                    (CType::I64, CType::I64)
+                                }
+                            }
+                        };
+                        let map_ty = CType::Map(Box::new(k_ty), Box::new(v_ty));
+                        let cname = Self::c_ident(&id.name);
+                        let prefix = map_ty.map_c_prefix();
+                        self.define_var(&id.name, map_ty.clone());
+                        self.writeln_indented(&format!(
+                            "{} {} = {}_new();",
+                            map_ty.to_c(),
+                            cname,
+                            prefix
+                        ));
+                        for (k, v) in entries {
+                            let (kc, _) = self.emit_expr(k);
+                            let (vc, _) = self.emit_expr(v);
+                            self.writeln_indented(&format!("{}_set(&{}, {}, {});", prefix, cname, kc, vc));
+                        }
+                        return;
+                    }
+                }
+
                 // Dynamic list literal initialization: `xs := [1, 2, 3]`
                 if let ExprKind::List(items) = &value.kind {
                     if let PatternKind::Ident(id) = &pattern.kind {
@@ -846,7 +1020,23 @@ impl CEmitter {
                             emitted.len().max(4)
                         ));
                         for item_c in emitted {
-                            self.writeln_indented(&format!("{}_push(&{}, {});", ltype, cname, item_c));
+                            if elem_ty.is_int()
+                                || elem_ty.is_float()
+                                || matches!(elem_ty, CType::Bool | CType::Char)
+                            {
+                                self.writeln_indented(&format!(
+                                    "{}_push(&{}, ({})({}));",
+                                    ltype,
+                                    cname,
+                                    elem_ty.to_c(),
+                                    item_c
+                                ));
+                            } else {
+                                self.writeln_indented(&format!(
+                                    "{}_push(&{}, {});",
+                                    ltype, cname, item_c
+                                ));
+                            }
                         }
                         return;
                     }
@@ -865,11 +1055,65 @@ impl CEmitter {
                         Self::c_ident(&id.name),
                         expr_code
                     ));
+                } else if matches!(pattern.kind, PatternKind::Wildcard) {
+                    if !expr_code.is_empty() {
+                        self.writeln_indented(&format!("(void)({});", expr_code));
+                    }
                 } else {
                     self.error("tuple destructuring in native codegen", stmt.span);
                 }
             }
             StmtKind::Assign { target, op, value } => {
+                if let ExprKind::Index { object, index } = &target.kind {
+                    let (oc, ot) = self.emit_expr(object);
+                    let (ic, _) = self.emit_expr(index);
+                    let (rc, _) = self.emit_expr(value);
+                    if let CType::Map(_, _) = ot {
+                        let prefix = ot.map_c_prefix();
+                        match op {
+                            AssignOp::Assign => {
+                                self.writeln_indented(&format!(
+                                    "{}_set(&{}, {}, {});",
+                                    prefix, oc, ic, rc
+                                ));
+                            }
+                            _ => {
+                                let bin_op = match op {
+                                    AssignOp::AddAssign => "+",
+                                    AssignOp::SubAssign => "-",
+                                    AssignOp::MulAssign => "*",
+                                    AssignOp::DivAssign => "/",
+                                    AssignOp::ModAssign => "%",
+                                    AssignOp::Assign => "+",
+                                };
+                                let key_tmp = self.next_tmp("mk");
+                                let key_ty = if prefix == "az_map_str_i64" {
+                                    "const char*"
+                                } else {
+                                    "int64_t"
+                                };
+                                self.writeln_indented(&format!("{} {} = {};", key_ty, key_tmp, ic));
+                                self.writeln_indented(&format!(
+                                    "{0}_set(&{1}, {2}, {0}_get(&{1}, {2}, 0) {3} ({4}));",
+                                    prefix, oc, key_tmp, bin_op, rc
+                                ));
+                            }
+                        }
+                        return;
+                    }
+                    if matches!(ot, CType::List(_)) {
+                        self.writeln_indented(&format!(
+                            "{}.data[{}] {} {};",
+                            oc,
+                            ic,
+                            op.as_str(),
+                            rc
+                        ));
+                    } else {
+                        self.writeln_indented(&format!("{}[{}] {} {};", oc, ic, op.as_str(), rc));
+                    }
+                    return;
+                }
                 let (lhs, _) = self.emit_expr(target);
                 let (rhs, _) = self.emit_expr(value);
                 self.writeln_indented(&format!("{} {} {};", lhs, op.as_str(), rhs));
@@ -889,41 +1133,7 @@ impl CEmitter {
                 then_block,
                 elif_branches,
                 else_block,
-            } => {
-                let (cond, _) = self.emit_expr(condition);
-                self.writeln_indented(&format!("if ({}) {{", cond));
-                self.indent += 1;
-                self.push_scope();
-                for s in &then_block.stmts {
-                    self.emit_stmt(s);
-                }
-                self.pop_scope();
-                self.indent -= 1;
-
-                for (ec, eb) in elif_branches {
-                    let (econd, _) = self.emit_expr(ec);
-                    self.writeln_indented(&format!("}} else if ({}) {{", econd));
-                    self.indent += 1;
-                    self.push_scope();
-                    for s in &eb.stmts {
-                        self.emit_stmt(s);
-                    }
-                    self.pop_scope();
-                    self.indent -= 1;
-                }
-
-                if let Some(else_blk) = else_block {
-                    self.writeln_indented("} else {");
-                    self.indent += 1;
-                    self.push_scope();
-                    for s in &else_blk.stmts {
-                        self.emit_stmt(s);
-                    }
-                    self.pop_scope();
-                    self.indent -= 1;
-                }
-                self.writeln_indented("}");
-            }
+            } => self.emit_if_stmt(condition, then_block, elif_branches, else_block, false),
             StmtKind::While { condition, body } => {
                 let (cond, _) = self.emit_expr(condition);
                 self.writeln_indented(&format!("while ({}) {{", cond));
@@ -1024,13 +1234,20 @@ impl CEmitter {
                     self.indent -= 1;
                     self.writeln_indented("}");
                 } else {
-                    // Dynamic `AzList_*` iteration!
+                    // Dynamic `AzList_*` or `str` iteration (evaluate iterable once!)
                     let (iter_code, iter_ty) = self.emit_expr(iter);
                     if let CType::List(elem_ty) = iter_ty {
+                        let list_tmp = self.next_tmp("list");
                         let idx_name = self.next_tmp("idx");
                         self.writeln_indented(&format!(
+                            "{} {} = {};",
+                            CType::list_c_name(&elem_ty),
+                            list_tmp,
+                            iter_code
+                        ));
+                        self.writeln_indented(&format!(
                             "for (int64_t {} = 0; {} < {}.len; ++{}) {{",
-                            idx_name, idx_name, iter_code, idx_name
+                            idx_name, idx_name, list_tmp, idx_name
                         ));
                         self.indent += 1;
                         self.push_scope();
@@ -1039,7 +1256,35 @@ impl CEmitter {
                             "{} {} = {}.data[{}];",
                             elem_ty.to_c(),
                             Self::c_ident(&var_name),
-                            iter_code,
+                            list_tmp,
+                            idx_name
+                        ));
+                        for s in &body.stmts {
+                            self.emit_stmt(s);
+                        }
+                        self.pop_scope();
+                        self.indent -= 1;
+                        self.writeln_indented("}");
+                    } else if matches!(iter_ty, CType::Str) {
+                        let str_tmp = self.next_tmp("str");
+                        let len_tmp = self.next_tmp("slen");
+                        let idx_name = self.next_tmp("idx");
+                        self.writeln_indented(&format!("const char* {} = {};", str_tmp, iter_code));
+                        self.writeln_indented(&format!(
+                            "int64_t {} = az_str_len({});",
+                            len_tmp, str_tmp
+                        ));
+                        self.writeln_indented(&format!(
+                            "for (int64_t {} = 0; {} < {}; ++{}) {{",
+                            idx_name, idx_name, len_tmp, idx_name
+                        ));
+                        self.indent += 1;
+                        self.push_scope();
+                        self.define_var(&var_name, CType::Char);
+                        self.writeln_indented(&format!(
+                            "int32_t {} = (int32_t)(uint8_t){}[{}];",
+                            Self::c_ident(&var_name),
+                            str_tmp,
                             idx_name
                         ));
                         for s in &body.stmts {
@@ -1080,67 +1325,7 @@ impl CEmitter {
                     self.error("only `with arena` is supported in native AOT mode", stmt.span);
                 }
             }
-            StmtKind::Match { subject, arms } => {
-                let (subj_code, subj_ty) = self.emit_expr(subject);
-                let subj_var = self.next_tmp("match");
-                self.writeln_indented("{");
-                self.indent += 1;
-                self.writeln_indented(&format!(
-                    "{} {} = {};",
-                    subj_ty.to_c(),
-                    subj_var,
-                    subj_code
-                ));
-                let mut first = true;
-                for arm in arms {
-                    let prefix = if first { "if" } else { "} else if" };
-                    first = false;
-                    let (cond, bindings) =
-                        self.build_match_cond(&arm.pattern, &subj_var, &subj_ty, &arm.guard);
-                    self.writeln_indented(&format!("{} ({}) {{", prefix, cond));
-                    self.indent += 1;
-                    self.push_scope();
-                    for (bname, bty, bexpr) in bindings {
-                        self.define_var(&bname, bty.clone());
-                        self.writeln_indented(&format!(
-                            "{} {} = {};",
-                            bty.to_c(),
-                            Self::c_ident(&bname),
-                            bexpr
-                        ));
-                    }
-                    match &arm.body {
-                        MatchArmBody::Expr(e) => {
-                            if let ExprKind::Call { callee, args } = &e.kind {
-                                if let ExprKind::Ident(id) = &callee.kind {
-                                    if id.name == "print" {
-                                        self.emit_print_stmt(args);
-                                        self.pop_scope();
-                                        self.indent -= 1;
-                                        continue;
-                                    }
-                                }
-                            }
-                            let (c, _) = self.emit_expr(e);
-                            if !c.is_empty() {
-                                self.writeln_indented(&format!("{};", c));
-                            }
-                        }
-                        MatchArmBody::Block(b) => {
-                            for s in &b.stmts {
-                                self.emit_stmt(s);
-                            }
-                        }
-                    }
-                    self.pop_scope();
-                    self.indent -= 1;
-                }
-                if !first {
-                    self.writeln_indented("}");
-                }
-                self.indent -= 1;
-                self.writeln_indented("}");
-            }
+            StmtKind::Match { subject, arms } => self.emit_match_stmt(subject, arms, false),
             StmtKind::ExprStmt(expr) => {
                 if let ExprKind::Call { callee, args } = &expr.kind {
                     if let ExprKind::Ident(id) = &callee.kind {
@@ -1175,7 +1360,11 @@ impl CEmitter {
             }
             PatternKind::Literal(lit) => {
                 let (lc, _) = self.emit_literal(lit);
-                format!("({} == {})", subj_var, lc)
+                if matches!(subj_ty, CType::Str) {
+                    format!("(az_str_cmp({}, {}) == 0)", subj_var, lc)
+                } else {
+                    format!("({} == {})", subj_var, lc)
+                }
             }
             PatternKind::Variant { path, fields } => {
                 let vname = path.last().map(|p| p.name.clone()).unwrap_or_default();
@@ -1187,6 +1376,14 @@ impl CEmitter {
                             let access = match ok_ty.as_ref() {
                                 CType::F64 => format!("{}.ok_f64", subj_var),
                                 CType::Str => format!("{}.ok_str", subj_var),
+                                CType::File => format!("((AzFile*){}.ok_ptr)", subj_var),
+                                CType::Struct(sn) => format!("(*(Az_{}*){}.ok_ptr)", sn, subj_var),
+                                CType::StructPtr(sn) => format!("((Az_{}*){}.ok_ptr)", sn, subj_var),
+                                CType::List(el) => format!(
+                                    "(*({}*){}.ok_ptr)",
+                                    CType::list_c_name(el),
+                                    subj_var
+                                ),
                                 _ => format!("{}.ok_i64", subj_var),
                             };
                             if let PatternKind::Ident(id) = &sub.kind {
@@ -1409,6 +1606,9 @@ impl CEmitter {
                 let (lc, lt) = self.emit_expr(left);
                 let (rc, rt) = self.emit_expr(right);
                 match op {
+                    BinaryOp::Add if matches!(lt, CType::Str) && matches!(rt, CType::Str) => {
+                        (format!("az_str_concat({}, {})", lc, rc), CType::Str)
+                    }
                     BinaryOp::Pow => {
                         if lt.is_float() || rt.is_float() {
                             (format!("pow((double)({}), (double)({}))", lc, rc), CType::F64)
@@ -1425,7 +1625,7 @@ impl CEmitter {
                     | BinaryOp::Gt
                     | BinaryOp::Ge => {
                         if matches!(lt, CType::Str) && matches!(rt, CType::Str) {
-                            let cmp = format!("strcmp({}, {}) {} 0", lc, rc, op.as_str());
+                            let cmp = format!("az_str_cmp({}, {}) {} 0", lc, rc, op.as_str());
                             (format!("({})", cmp), CType::Bool)
                         } else {
                             (format!("(({}) {} ({}))", lc, op.as_str(), rc), CType::Bool)
@@ -1446,10 +1646,22 @@ impl CEmitter {
                 if let CType::Result(ok_ty) = it {
                     let tmp = self.next_tmp("try");
                     self.writeln_indented(&format!("AzResult {} = {};", tmp, ic));
-                    self.writeln_indented(&format!("if (!{0}.is_ok) return {0};", tmp));
+                    if matches!(self.current_fn_ret, CType::Result(_)) {
+                        self.writeln_indented(&format!("if (!{0}.is_ok) return {0};", tmp));
+                    } else {
+                        self.writeln_indented(&format!(
+                            "if (!{0}.is_ok) {{ fprintf(stderr, \"uncaught Err: %s\\n\", {0}.err ? {0}.err : \"\"); exit(1); }}",
+                            tmp
+                        ));
+                    }
                     let field = match ok_ty.as_ref() {
                         CType::F64 => format!("{}.ok_f64", tmp),
                         CType::Str => format!("{}.ok_str", tmp),
+                        CType::File => format!("((AzFile*){}.ok_ptr)", tmp),
+                        CType::Struct(sn) => format!("(*(Az_{}*){}.ok_ptr)", sn, tmp),
+                        CType::StructPtr(sn) => format!("((Az_{}*){}.ok_ptr)", sn, tmp),
+                        CType::List(el) => format!("(*({}*){}.ok_ptr)", CType::list_c_name(el), tmp),
+                        CType::Void => "(int64_t)0".into(),
                         _ => format!("{}.ok_i64", tmp),
                     };
                     (field, *ok_ty)
@@ -1477,7 +1689,7 @@ impl CEmitter {
                     CType::Arena if field.name == "count" => {
                         (format!("{}.count", oc), CType::I64)
                     }
-                    CType::List(_) if field.name == "len" => {
+                    CType::List(_) | CType::Map(_, _) if field.name == "len" => {
                         (format!("{}.len", oc), CType::I64)
                     }
                     CType::Struct(sname) => {
@@ -1498,8 +1710,8 @@ impl CEmitter {
                             .unwrap_or(CType::I64);
                         (format!("{}->{}", oc, Self::c_ident(&field.name)), fty)
                     }
-                    CType::Str if field.name == "len" => {
-                        (format!("(int64_t)strlen({})", oc), CType::I64)
+                    CType::Str if matches!(field.name.as_str(), "len" | "byte_len") => {
+                        (format!("az_str_len({})", oc), CType::I64)
                     }
                     _ => (format!("{}.{}", oc, Self::c_ident(&field.name)), CType::I64),
                 }
@@ -1508,36 +1720,118 @@ impl CEmitter {
             ExprKind::Index { object, index } => {
                 let (oc, ot) = self.emit_expr(object);
                 let (ic, _) = self.emit_expr(index);
-                if let CType::List(elem_ty) = ot {
-                    (format!("{}.data[{}]", oc, ic), *elem_ty)
-                } else {
-                    (format!("{}[{}]", oc, ic), CType::I64)
+                match &ot {
+                    CType::List(elem_ty) => (format!("{}.data[{}]", oc, ic), (**elem_ty).clone()),
+                    CType::Map(_, val_ty) => {
+                        let prefix = ot.map_c_prefix();
+                        (format!("{}_get(&{}, {}, 0)", prefix, oc, ic), (**val_ty).clone())
+                    }
+                    CType::Str => (
+                        format!("(int32_t)az_str_byte_at({}, {})", oc, ic),
+                        CType::Char,
+                    ),
+                    _ => (format!("{}[{}]", oc, ic), CType::I64),
                 }
+            }
+            ExprKind::Map(entries) => {
+                let (k_ty, v_ty) = if let Some((k0, v0)) = entries.first() {
+                    let (_, kt) = self.emit_expr(k0);
+                    let (_, vt) = self.emit_expr(v0);
+                    (kt, vt)
+                } else {
+                    (CType::I64, CType::I64)
+                };
+                let map_ty = CType::Map(Box::new(k_ty), Box::new(v_ty));
+                let prefix = map_ty.map_c_prefix();
+                let tmp = self.next_tmp("map");
+                self.writeln_indented(&format!("{} {} = {}_new();", map_ty.to_c(), tmp, prefix));
+                for (k, v) in entries {
+                    let (kc, _) = self.emit_expr(k);
+                    let (vc, _) = self.emit_expr(v);
+                    self.writeln_indented(&format!("{}_set(&{}, {}, {});", prefix, tmp, kc, vc));
+                }
+                (tmp, map_ty)
+            }
+            ExprKind::List(items) => {
+                let mut emitted = Vec::new();
+                let mut elem_ty = CType::I64;
+                for (i, item) in items.iter().enumerate() {
+                    let (c, t) = self.emit_expr(item);
+                    if i == 0 {
+                        elem_ty = t;
+                    }
+                    emitted.push(c);
+                }
+                let list_ty = CType::List(Box::new(elem_ty.clone()));
+                let ltype = CType::list_c_name(&elem_ty);
+                let tmp = self.next_tmp("list");
+                self.writeln_indented(&format!(
+                    "{0} {1} = {0}_new({2});",
+                    ltype,
+                    tmp,
+                    emitted.len().max(4)
+                ));
+                for item_c in emitted {
+                    if elem_ty.is_int()
+                        || elem_ty.is_float()
+                        || matches!(elem_ty, CType::Bool | CType::Char)
+                    {
+                        self.writeln_indented(&format!(
+                            "{}_push(&{}, ({})({}));",
+                            ltype,
+                            tmp,
+                            elem_ty.to_c(),
+                            item_c
+                        ));
+                    } else {
+                        self.writeln_indented(&format!("{}_push(&{}, {});", ltype, tmp, item_c));
+                    }
+                }
+                (tmp, list_ty)
+            }
+            ExprKind::Block(block) => {
+                self.push_scope();
+                let len = block.stmts.len();
+                let mut out = ("0".into(), CType::Void);
+                for (idx, s) in block.stmts.iter().enumerate() {
+                    if idx + 1 == len {
+                        if let StmtKind::ExprStmt(e) = &s.kind {
+                            out = self.emit_expr(e);
+                            continue;
+                        }
+                    }
+                    self.emit_stmt(s);
+                }
+                self.pop_scope();
+                out
             }
             ExprKind::If {
                 condition,
                 then_block,
+                elif_branches,
                 else_block,
-                ..
             } => {
+                let tail_expr = |this: &mut Self, blk: &Block| {
+                    blk.stmts
+                        .last()
+                        .and_then(|s| match &s.kind {
+                            StmtKind::ExprStmt(e) => Some(this.emit_expr(e)),
+                            _ => None,
+                        })
+                        .unwrap_or_else(|| ("0".into(), CType::I64))
+                };
                 let (cc, _) = self.emit_expr(condition);
-                let (tc, tt) = then_block
-                    .stmts
-                    .last()
-                    .and_then(|s| match &s.kind {
-                        StmtKind::ExprStmt(e) => Some(self.emit_expr(e)),
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| ("0".into(), CType::I64));
-                let (ec, _) = else_block
+                let (tc, tt) = tail_expr(self, then_block);
+                let mut acc = else_block
                     .as_ref()
-                    .and_then(|b| b.stmts.last())
-                    .and_then(|s| match &s.kind {
-                        StmtKind::ExprStmt(e) => Some(self.emit_expr(e)),
-                        _ => None,
-                    })
-                    .unwrap_or_else(|| ("0".into(), CType::I64));
-                (format!("(({}) ? ({}) : ({}))", cc, tc, ec), tt)
+                    .map(|b| tail_expr(self, b).0)
+                    .unwrap_or_else(|| "0".into());
+                for (ec, eb) in elif_branches.iter().rev() {
+                    let (ecc, _) = self.emit_expr(ec);
+                    let (ebc, _) = tail_expr(self, eb);
+                    acc = format!("(({}) ? ({}) : ({}))", ecc, ebc, acc);
+                }
+                (format!("(({}) ? ({}) : ({}))", cc, tc, acc), tt)
             }
             ExprKind::Unsafe(block) => {
                 let mut parts = Vec::new();
@@ -1607,6 +1901,55 @@ impl CEmitter {
                         let (b, _) = self.emit_expr(&args[1].value);
                         return (format!("(({a}) > ({b}) ? ({a}) : ({b}))"), ta);
                     }
+                    ("math", "log") => {
+                        let (a, _) = self.emit_expr(&args[0].value);
+                        return (format!("log((double)({}))", a), CType::F64);
+                    }
+                    ("math", "log2") => {
+                        let (a, _) = self.emit_expr(&args[0].value);
+                        return (format!("log2((double)({}))", a), CType::F64);
+                    }
+                    ("math", "log10") => {
+                        let (a, _) = self.emit_expr(&args[0].value);
+                        return (format!("log10((double)({}))", a), CType::F64);
+                    }
+                    ("math", "exp") => {
+                        let (a, _) = self.emit_expr(&args[0].value);
+                        return (format!("exp((double)({}))", a), CType::F64);
+                    }
+                    ("fs", "open") => {
+                        let (p, _) = self.emit_expr(&args[0].value);
+                        return (
+                            format!("az_fs_open({})", p),
+                            CType::Result(Box::new(CType::File)),
+                        );
+                    }
+                    ("fs", "read_text" | "read") => {
+                        let (p, _) = self.emit_expr(&args[0].value);
+                        return (
+                            format!("az_fs_read_text({})", p),
+                            CType::Result(Box::new(CType::Str)),
+                        );
+                    }
+                    ("fs", "write_text" | "write") => {
+                        let (p, _) = self.emit_expr(&args[0].value);
+                        let (c, _) = self.emit_expr(&args[1].value);
+                        return (
+                            format!("az_fs_write_text({}, {})", p, c),
+                            CType::Result(Box::new(CType::Void)),
+                        );
+                    }
+                    ("fs", "exists") => {
+                        let (p, _) = self.emit_expr(&args[0].value);
+                        return (format!("az_fs_exists({})", p), CType::Bool);
+                    }
+                    ("fs", "remove") => {
+                        let (p, _) = self.emit_expr(&args[0].value);
+                        return (
+                            format!("az_fs_remove({})", p),
+                            CType::Result(Box::new(CType::Void)),
+                        );
+                    }
                     _ => {}
                 }
 
@@ -1622,12 +1965,73 @@ impl CEmitter {
 
             let (obj_code, obj_ty) = self.emit_expr(object);
 
-            // Dynamic list methods `.push(v)`, `.pop()`
+            // File streaming methods `.read_line()`, `.close()`
+            if matches!(obj_ty, CType::File) {
+                match field.name.as_str() {
+                    "read_line" => return (format!("az_file_read_line({})", obj_code), CType::Str),
+                    "close" => return (format!("az_file_close({})", obj_code), CType::Void),
+                    _ => {}
+                }
+            }
+
+            // String methods `.byte_at(i)`, `.slice(s, e)`, `.upper()`, `.lower()`, `.trim()`, etc.
+            if matches!(obj_ty, CType::Str) {
+                match field.name.as_str() {
+                    "byte_at" => {
+                        let (i, _) = self.emit_expr(&args[0].value);
+                        return (format!("az_str_byte_at({}, {})", obj_code, i), CType::I64);
+                    }
+                    "slice" => {
+                        let (s, _) = self.emit_expr(&args[0].value);
+                        let (e, _) = self.emit_expr(&args[1].value);
+                        return (format!("az_str_slice({}, {}, {})", obj_code, s, e), CType::Str);
+                    }
+                    "upper" => return (format!("az_str_upper({})", obj_code), CType::Str),
+                    "lower" => return (format!("az_str_lower({})", obj_code), CType::Str),
+                    "trim" => return (format!("az_str_trim({})", obj_code), CType::Str),
+                    "starts_with" => {
+                        let (p, _) = self.emit_expr(&args[0].value);
+                        return (format!("az_str_starts_with({}, {})", obj_code, p), CType::Bool);
+                    }
+                    "ends_with" => {
+                        let (p, _) = self.emit_expr(&args[0].value);
+                        return (format!("az_str_ends_with({}, {})", obj_code, p), CType::Bool);
+                    }
+                    "contains" => {
+                        let (p, _) = self.emit_expr(&args[0].value);
+                        return (format!("az_str_contains({}, {})", obj_code, p), CType::Bool);
+                    }
+                    "split" => {
+                        let (sep, _) = self.emit_expr(&args[0].value);
+                        return (
+                            format!("az_str_split({}, {})", obj_code, sep),
+                            CType::List(Box::new(CType::Str)),
+                        );
+                    }
+                    "replace" => {
+                        let (o, _) = self.emit_expr(&args[0].value);
+                        let (n, _) = self.emit_expr(&args[1].value);
+                        return (format!("az_str_replace({}, {}, {})", obj_code, o, n), CType::Str);
+                    }
+                    _ => {}
+                }
+            }
+
+            // Dynamic list methods `.push(v)`, `.pop()`, `.clear()`, `.reverse()`, `.slice(s, e)`
             if let CType::List(elem_ty) = &obj_ty {
                 let ltype = CType::list_c_name(elem_ty);
                 match field.name.as_str() {
                     "push" => {
                         let (v, _) = self.emit_expr(&args[0].value);
+                        if elem_ty.is_int()
+                            || elem_ty.is_float()
+                            || matches!(elem_ty.as_ref(), CType::Bool | CType::Char)
+                        {
+                            return (
+                                format!("{}_push(&{}, ({})({}))", ltype, obj_code, elem_ty.to_c(), v),
+                                CType::Void,
+                            );
+                        }
                         return (format!("{}_push(&{}, {})", ltype, obj_code, v), CType::Void);
                     }
                     "pop" => {
@@ -1635,6 +2039,50 @@ impl CEmitter {
                             format!("{}_pop(&{})", ltype, obj_code),
                             (**elem_ty).clone(),
                         );
+                    }
+                    "clear" => {
+                        return (format!("{}_clear(&{})", ltype, obj_code), CType::Void);
+                    }
+                    "reverse" => {
+                        return (format!("{}_reverse(&{})", ltype, obj_code), CType::Void);
+                    }
+                    "slice" => {
+                        let (s, _) = self.emit_expr(&args[0].value);
+                        let (e, _) = self.emit_expr(&args[1].value);
+                        return (
+                            format!("{}_slice(&{}, {}, {})", ltype, obj_code, s, e),
+                            obj_ty.clone(),
+                        );
+                    }
+                    _ => {}
+                }
+            }
+
+            // Native HashMap methods `.has(k)`, `.get(k, def)`, `.keys()`, `.remove(k)`
+            if let CType::Map(k_ty, v_ty) = &obj_ty {
+                let prefix = obj_ty.map_c_prefix();
+                match field.name.as_str() {
+                    "has" => {
+                        let (k, _) = self.emit_expr(&args[0].value);
+                        return (format!("{}_has(&{}, {})", prefix, obj_code, k), CType::Bool);
+                    }
+                    "get" => {
+                        let (k, _) = self.emit_expr(&args[0].value);
+                        let (d, _) = self.emit_expr(&args[1].value);
+                        return (
+                            format!("{}_get(&{}, {}, {})", prefix, obj_code, k, d),
+                            (**v_ty).clone(),
+                        );
+                    }
+                    "keys" => {
+                        return (
+                            format!("{}_keys(&{})", prefix, obj_code),
+                            CType::List(k_ty.clone()),
+                        );
+                    }
+                    "remove" => {
+                        let (k, _) = self.emit_expr(&args[0].value);
+                        return (format!("{}_remove(&{}, {})", prefix, obj_code, k), CType::Bool);
                     }
                     _ => {}
                 }
@@ -1672,7 +2120,7 @@ impl CEmitter {
                             let ptr_tmp = self.next_tmp("aptr");
                             let c_struct = format!("Az_{}", type_id.name);
                             self.writeln_indented(&format!(
-                                "{0}* {1} = ({0}*)az_arena_alloc_raw(&{2}, sizeof({0}), _Alignof({0}));",
+                                "{0}* {1} = ({0}*)az_arena_alloc_raw(&{2}, sizeof({0}), AZ_ALIGNOF({0}));",
                                 c_struct, ptr_tmp, obj_code
                             ));
                             self.writeln_indented(&format!("*{} = {};", ptr_tmp, init));
@@ -1697,9 +2145,7 @@ impl CEmitter {
                         _ => obj_code,
                     };
                     let mut all_args = vec![receiver];
-                    for a in args {
-                        all_args.push(self.emit_expr(&a.value).0);
-                    }
+                    all_args.extend(self.resolve_call_args(&sig, args, true));
                     return (
                         format!("{}({})", sig.c_name, all_args.join(", ")),
                         sig.ret,
@@ -1718,15 +2164,92 @@ impl CEmitter {
                         .unwrap_or_else(|| "\"assertion failed\"".into());
                     return (format!("az_assert({}, {})", cond, msg), CType::Void);
                 }
+                "len" => {
+                    let (v, vt) = self.emit_expr(&args[0].value);
+                    return match vt {
+                        CType::Str => (format!("az_str_len({})", v), CType::I64),
+                        CType::List(_) | CType::Map(_, _) => (format!("{}.len", v), CType::I64),
+                        _ => ("0".into(), CType::I64),
+                    };
+                }
+                "int" => {
+                    let (v, vt) = self.emit_expr(&args[0].value);
+                    return match vt {
+                        CType::Str => (format!("(int64_t)atoll({})", v), CType::I64),
+                        _ => (format!("(int64_t)({})", v), CType::I64),
+                    };
+                }
+                "float" => {
+                    let (v, vt) = self.emit_expr(&args[0].value);
+                    return match vt {
+                        CType::Str => (format!("atof({})", v), CType::F64),
+                        _ => (format!("(double)({})", v), CType::F64),
+                    };
+                }
+                "str" => {
+                    let (v, vt) = self.emit_expr(&args[0].value);
+                    return match vt {
+                        CType::Str => (v, CType::Str),
+                        CType::Bool => (format!("(({}) ? \"true\" : \"false\")", v), CType::Str),
+                        CType::Char => (format!("az_chr((int64_t)({}))", v), CType::Str),
+                        CType::F64 => (
+                            format!("az_str_dup(az_fmt(\"%.6g\", (double)({})))", v),
+                            CType::Str,
+                        ),
+                        CType::U64 | CType::USize => (
+                            format!(
+                                "az_str_dup(az_fmt(\"%llu\", (unsigned long long)({})))",
+                                v
+                            ),
+                            CType::Str,
+                        ),
+                        _ => (
+                            format!("az_str_dup(az_fmt(\"%lld\", (long long)({})))", v),
+                            CType::Str,
+                        ),
+                    };
+                }
+                "ord" => {
+                    let (v, vt) = self.emit_expr(&args[0].value);
+                    return match vt {
+                        CType::Str => (format!("az_ord_str({})", v), CType::I64),
+                        _ => (format!("(int64_t)({})", v), CType::I64),
+                    };
+                }
+                "chr" => {
+                    let (v, _) = self.emit_expr(&args[0].value);
+                    return (format!("az_chr((int64_t)({}))", v), CType::Str);
+                }
+                "bytes_to_str" => {
+                    let (v, vt) = self.emit_expr(&args[0].value);
+                    return match vt {
+                        CType::List(elem) if matches!(elem.as_ref(), CType::U8) => {
+                            (format!("az_bytes_u8_to_str({})", v), CType::Str)
+                        }
+                        _ => (format!("az_bytes_i64_to_str({})", v), CType::Str),
+                    };
+                }
                 "parse_int" => {
                     let s = self.emit_expr(&args[0].value).0;
                     return (format!("az_parse_int({})", s), CType::OptInt);
                 }
                 "Ok" => {
                     let (v, vt) = self.emit_expr(&args[0].value);
-                    let call = match vt {
+                    let call = match &vt {
                         CType::F64 => format!("az_ok_f64({})", v),
                         CType::Str => format!("az_ok_str({})", v),
+                        CType::File => format!("az_ok_ptr((void*)({}))", v),
+                        CType::Struct(sname) => {
+                            let tmp = self.next_tmp("okb");
+                            self.writeln_indented(&format!("Az_{} {} = {};", sname, tmp, v));
+                            format!("az_ok_box(sizeof(Az_{}), &{})", sname, tmp)
+                        }
+                        CType::List(elem) => {
+                            let ltype = CType::list_c_name(elem);
+                            let tmp = self.next_tmp("okb");
+                            self.writeln_indented(&format!("{} {} = {};", ltype, tmp, v));
+                            format!("az_ok_box(sizeof({}), &{})", ltype, tmp)
+                        }
                         _ => format!("az_ok_i64({})", v),
                     };
                     return (call, CType::Result(Box::new(vt)));
@@ -1759,8 +2282,7 @@ impl CEmitter {
             }
 
             if let Some(sig) = self.functions.get(&id.name).cloned() {
-                let emitted: Vec<String> =
-                    args.iter().map(|a| self.emit_expr(&a.value).0).collect();
+                let emitted = self.resolve_call_args(&sig, args, false);
                 let raw_call = format!("{}({})", sig.c_name, emitted.join(", "));
                 let call = if sig.is_extern && !matches!(sig.ret, CType::Void) {
                     format!("(({})({}))", sig.ret.to_c(), raw_call)
@@ -1775,6 +2297,39 @@ impl CEmitter {
         ("0".into(), CType::I64)
     }
 
+    fn resolve_call_args(&mut self, sig: &FnSig, args: &[CallArg], skip_self: bool) -> Vec<String> {
+        let start = usize::from(skip_self);
+        let expected_params = &sig.params[start..];
+        let mut out: Vec<Option<String>> = vec![None; expected_params.len()];
+        for (i, arg) in args.iter().enumerate() {
+            let (code, _) = self.emit_expr(&arg.value);
+            if let Some(aname) = &arg.name {
+                if let Some(pos) = expected_params.iter().position(|(n, _, _, _)| n == &aname.name) {
+                    out[pos] = Some(code);
+                }
+            } else if i < out.len() {
+                out[i] = Some(code);
+            }
+        }
+        let mut final_args = Vec::with_capacity(expected_params.len());
+        for (i, (_, pty, _, def)) in expected_params.iter().enumerate() {
+            if let Some(val) = out[i].take() {
+                final_args.push(val);
+            } else if let Some(def_expr) = def {
+                final_args.push(self.emit_expr(def_expr).0);
+            } else {
+                let zero = match pty {
+                    CType::F64 => "0.0",
+                    CType::Bool => "false",
+                    CType::Str | CType::Ptr(_) => "NULL",
+                    _ => "0",
+                };
+                final_args.push(zero.into());
+            }
+        }
+        final_args
+    }
+
     /// Lifts `spawn(() -> { ... })` into a real Win32 / POSIX OS thread worker function!
     fn emit_spawn_worker(&mut self, body: &LambdaBody) -> (String, CType) {
         let worker_id = self.next_tmp("worker");
@@ -1785,7 +2340,18 @@ impl CEmitter {
             .filter(|(_, ty)| {
                 matches!(
                     ty,
-                    CType::I64 | CType::F64 | CType::Bool | CType::Str | CType::Chan
+                    CType::I64
+                        | CType::I32
+                        | CType::U8
+                        | CType::U32
+                        | CType::U64
+                        | CType::USize
+                        | CType::F64
+                        | CType::Bool
+                        | CType::Str
+                        | CType::Chan
+                        | CType::List(_)
+                        | CType::Struct(_)
                 )
             })
             .collect();

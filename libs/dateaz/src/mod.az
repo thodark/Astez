@@ -1,0 +1,83 @@
+// dateaz — Proleptic Gregorian calendar math & ISO-8601 formatting/parsing
+
+pub type Date {
+    pub year: i64
+    pub month: i64
+    pub day: i64
+}
+
+pub fn is_leap_year(year: i64) -> bool =
+    (year % 4 == 0 and year % 100 != 0) or (year % 400 == 0)
+
+pub fn days_in_month(year: i64, month: i64) -> i64 {
+    if month == 2 {
+        return if is_leap_year(year) { 29 } else { 28 }
+    }
+    if month == 4 or month == 6 or month == 9 or month == 11 {
+        return 30
+    }
+    31
+}
+
+// Days since 1970-01-01 (Howard Hinnant's civil-calendar algorithm).
+pub fn date_to_epoch_days(dt: Date) -> i64 {
+    mut yy := dt.year
+    if dt.month <= 2 { yy -= 1 }
+    era := if yy >= 0 { yy / 400 } else { (yy - 399) / 400 }
+    yoe := yy - era * 400
+    mm := if dt.month > 2 { dt.month - 3 } else { dt.month + 9 }
+    doy := (153 * mm + 2) / 5 + dt.day - 1
+    doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146097 + doe - 719468
+}
+
+pub fn epoch_days_to_date(z: i64) -> Date {
+    zz := z + 719468
+    era := if zz >= 0 { zz / 146097 } else { (zz - 146096) / 146097 }
+    doe := zz - era * 146097
+    yoe := (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    mut y := yoe + era * 400
+    doy := doe - (365 * yoe + yoe / 4 - yoe / 100)
+    mp := (5 * doy + 2) / 153
+    d := doy - (153 * mp + 2) / 5 + 1
+    m := if mp < 10 { mp + 3 } else { mp - 9 }
+    if m <= 2 { y += 1 }
+    Date(y, m, d)
+}
+
+// 0 = Sunday, 1 = Monday, ..., 6 = Saturday
+pub fn day_of_week(dt: Date) -> i64 {
+    mut dow := (date_to_epoch_days(dt) + 4) % 7
+    if dow < 0 { dow += 7 }
+    dow
+}
+
+pub fn add_days(dt: Date, delta: i64) -> Date =
+    epoch_days_to_date(date_to_epoch_days(dt) + delta)
+
+pub fn days_between(a: Date, b: Date) -> i64 =
+    date_to_epoch_days(b) - date_to_epoch_days(a)
+
+fn pad2(v: i64) -> str = if v < 10 { "0" + str(v) } else { str(v) }
+
+fn pad4(v: i64) -> str {
+    mut s := str(v)
+    while s.byte_len < 4 { s = "0" + s }
+    s
+}
+
+pub fn format_iso(dt: Date) -> str =
+    pad4(dt.year) + "-" + pad2(dt.month) + "-" + pad2(dt.day)
+
+pub fn parse_iso(s: str) -> Date ! str {
+    if s.byte_len != 10 or s.byte_at(4) != 45 or s.byte_at(7) != 45 {
+        return Err("expected YYYY-MM-DD format")
+    }
+    y := parse_int(s.slice(0, 4)) ?? -1
+    m := parse_int(s.slice(5, 7)) ?? -1
+    d := parse_int(s.slice(8, 10)) ?? -1
+    if y < 0 or m < 1 or m > 12 or d < 1 or d > days_in_month(y, m) {
+        return Err("invalid calendar date")
+    }
+    Ok(Date(y, m, d))
+}

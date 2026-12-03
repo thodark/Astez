@@ -1,0 +1,228 @@
+// dsaz — Classic systems data structures: MinHeap, RingBuf, DSU, FenwickTree & BitSet
+
+pub type MinHeap {
+    pub items: List<i64>
+}
+
+pub fn make_min_heap() -> MinHeap {
+    xs: List<i64> := []
+    MinHeap(xs)
+}
+
+on MinHeap {
+    pub fn size(self) -> i64 = self.items.len
+    pub fn peek_min(self) -> i64 = self.items[0]
+
+    pub fn push_val(mut self, val: i64) -> void {
+        self.items.push(val)
+        mut cur := self.items.len - 1
+        while cur > 0 {
+            parent := (cur - 1) / 2
+            if self.items[cur] < self.items[parent] {
+                tmp := self.items[cur]
+                self.items[cur] = self.items[parent]
+                self.items[parent] = tmp
+                cur = parent
+            } else {
+                break
+            }
+        }
+    }
+
+    pub fn pop_min(mut self) -> i64 {
+        n := self.items.len
+        if n == 0 { return 0 }
+        top := self.items[0]
+        last := self.items.pop()
+        if n > 1 {
+            self.items[0] = last
+            mut cur: i64 := 0
+            sz := self.items.len
+            while true {
+                left := 2 * cur + 1
+                right := 2 * cur + 2
+                mut smallest := cur
+                if left < sz and self.items[left] < self.items[smallest] {
+                    smallest = left
+                }
+                if right < sz and self.items[right] < self.items[smallest] {
+                    smallest = right
+                }
+                if smallest == cur { break }
+                tmp := self.items[cur]
+                self.items[cur] = self.items[smallest]
+                self.items[smallest] = tmp
+                cur = smallest
+            }
+        }
+        top
+    }
+}
+
+pub type RingBuf {
+    pub buf: List<i64>
+    pub cap: i64
+    pub head: i64
+    pub count: i64
+}
+
+pub fn make_ring_buf(cap: i64) -> RingBuf {
+    b: List<i64> := []
+    for _ in 0..cap { b.push(0) }
+    RingBuf(b, cap, 0, 0)
+}
+
+on RingBuf {
+    pub fn size(self) -> i64 = self.count
+    pub fn is_full(self) -> bool = self.count >= self.cap
+
+    pub fn push_item(mut self, val: i64) -> bool {
+        if self.count >= self.cap { return false }
+        tail := (self.head + self.count) % self.cap
+        self.buf[tail] = val
+        self.count += 1
+        true
+    }
+
+    pub fn pop_item(mut self) -> i64 {
+        if self.count == 0 { return 0 }
+        val := self.buf[self.head]
+        self.head = (self.head + 1) % self.cap
+        self.count -= 1
+        val
+    }
+}
+
+pub type Dsu {
+    pub parent: List<i64>
+    pub ranks: List<i64>
+    pub groups: i64
+}
+
+pub fn make_dsu(n: i64) -> Dsu {
+    p: List<i64> := []
+    r: List<i64> := []
+    for i in 0..n {
+        p.push(i)
+        r.push(0)
+    }
+    Dsu(p, r, n)
+}
+
+on Dsu {
+    pub fn component_count(self) -> i64 = self.groups
+
+    pub fn find_root(mut self, x: i64) -> i64 {
+        mut root := x
+        while self.parent[root] != root {
+            root = self.parent[root]
+        }
+        mut cur := x
+        while cur != root {
+            nxt := self.parent[cur]
+            self.parent[cur] = root
+            cur = nxt
+        }
+        root
+    }
+
+    pub fn union_sets(mut self, a: i64, b: i64) -> bool {
+        mut ra := self.find_root(a)
+        mut rb := self.find_root(b)
+        if ra == rb { return false }
+        if self.ranks[ra] < self.ranks[rb] {
+            tmp := ra; ra = rb; rb = tmp
+        }
+        self.parent[rb] = ra
+        if self.ranks[ra] == self.ranks[rb] {
+            self.ranks[ra] = self.ranks[ra] + 1
+        }
+        self.groups -= 1
+        true
+    }
+
+    pub fn connected(mut self, a: i64, b: i64) -> bool = self.find_root(a) == self.find_root(b)
+}
+
+pub type FenwickTree {
+    pub tree: List<i64>
+    pub n: i64
+}
+
+pub fn make_fenwick(n: i64) -> FenwickTree {
+    t: List<i64> := []
+    for _ in 0..=n { t.push(0) }
+    FenwickTree(t, n)
+}
+
+on FenwickTree {
+    // 0-based index `idx`
+    pub fn add_at(mut self, idx: i64, delta: i64) -> void {
+        mut i := idx + 1
+        while i <= self.n {
+            self.tree[i] = self.tree[i] + delta
+            i += i & (-i)
+        }
+    }
+
+    // Prefix sum on `[0..=idx]`
+    pub fn prefix_sum(self, idx: i64) -> i64 {
+        mut i := idx + 1
+        mut s: i64 := 0
+        while i > 0 {
+            s += self.tree[i]
+            i -= i & (-i)
+        }
+        s
+    }
+
+    pub fn range_sum(self, lo: i64, hi: i64) -> i64 {
+        if hi < lo { return 0 }
+        if lo <= 0 { return self.prefix_sum(hi) }
+        self.prefix_sum(hi) - self.prefix_sum(lo - 1)
+    }
+}
+
+pub type BitSet {
+    pub words: List<i64>
+    pub n_bits: i64
+}
+
+pub fn make_bitset(n_bits: i64) -> BitSet {
+    n_words := (n_bits + 61) / 62
+    ws: List<i64> := []
+    for _ in 0..n_words { ws.push(0) }
+    BitSet(ws, n_bits)
+}
+
+on BitSet {
+    pub fn set_bit(mut self, pos: i64) -> void {
+        w := pos / 62
+        b := pos % 62
+        self.words[w] = self.words[w] | (1 << b)
+    }
+
+    pub fn clear_bit(mut self, pos: i64) -> void {
+        w := pos / 62
+        b := pos % 62
+        self.words[w] = self.words[w] & (~(1 << b))
+    }
+
+    pub fn test_bit(self, pos: i64) -> bool {
+        w := pos / 62
+        b := pos % 62
+        ((self.words[w] >> b) & 1) == 1
+    }
+
+    pub fn popcount(self) -> i64 {
+        mut cnt: i64 := 0
+        for w_val in self.words {
+            mut x := w_val
+            while x != 0 {
+                x = x & (x - 1)
+                cnt += 1
+            }
+        }
+        cnt
+    }
+}

@@ -1,0 +1,253 @@
+// Bioaz Complex Gene-Decoding Benchmark (Astez VM + Native AOT)
+// Run VM:     vyloz run examples/bioaz_genome_bench.az
+// Run Native: vyloz build --release --native-cpu examples/bioaz_genome_bench.az -o bioaz_bench.exe && .\bioaz_bench.exe
+
+from bioaz.seq import Orf, gc_content, shannon_entropy, find_orfs
+from bioaz.fastq import QcSummary, stream_fastq_qc
+from bioaz.kmer import count_kmers_canonical
+from bioaz.align import AlignmentResult, SnpCall, smith_waterman, call_snps
+from bioaz.clinical import egfr_ckd_epi_2021, pk_one_compartment, log2_fold_change
+
+fn base_byte(code: i64) -> i64 {
+    if code == 0 { return 65 }
+    if code == 1 { return 67 }
+    if code == 2 { return 71 }
+    84
+}
+
+fn generate_fastq(path: str, n_reads: i64, read_len: i64) -> str ! str {
+    mut seed: i64 := 42
+    buf: List<u8> := []
+    for r in 0..n_reads {
+        // "@r_<idx>\n"
+        buf.push(64)
+        buf.push(114)
+        buf.push(95)
+        id_s := str(r)
+        for j in 0..id_s.byte_len {
+            buf.push(id_s.byte_at(j))
+        }
+        buf.push(10)
+
+        for _ in 0..read_len {
+            seed = (seed * 1103515245 + 12345) & 2147483647
+            buf.push(base_byte((seed >> 16) & 3))
+        }
+        buf.push(10)
+        buf.push(43)
+        buf.push(10)
+
+        for p in 0..read_len {
+            seed = (seed * 1103515245 + 12345) & 2147483647
+            mut q := 38 - (p / 12) - ((seed >> 16) & 7)
+            if q < 12 { q = 12 }
+            if q > 41 { q = 41 }
+            buf.push(q + 33)
+        }
+        buf.push(10)
+    }
+    text := bytes_to_str(buf)
+    fs.write_text(path, text)!
+    Ok(path)
+}
+
+fn generate_genome(length: i64) -> str {
+    mut seed: i64 := 1337
+    buf: List<u8> := []
+    for _ in 0..length {
+        seed = (seed * 1103515245 + 12345) & 2147483647
+        buf.push(base_byte((seed >> 16) & 3))
+    }
+
+    // Embed 40 forward-strand genes (ATG + sense codons + TAA)
+    for g in 0..40 {
+        start := 500 + g * 2800
+        if start + 400 < length {
+            buf[start] = 65
+            buf[start + 1] = 84
+            buf[start + 2] = 71
+            n_codons := 70 + (g % 30)
+            mut pos := start + 3
+            for _ in 0..n_codons {
+                seed = (seed * 1103515245 + 12345) & 2147483647
+                c0 := (seed >> 16) & 3
+                seed = (seed * 1103515245 + 12345) & 2147483647
+                c1 := (seed >> 16) & 3
+                seed = (seed * 1103515245 + 12345) & 2147483647
+                mut c2 := (seed >> 16) & 3
+                // Avoid accidental stop codons (TAA=3,0,0; TAG=3,0,2; TGA=3,2,0)
+                if c0 == 3 and (c1 == 0 or c1 == 2) and (c2 == 0 or c2 == 2) {
+                    c2 = 1
+                }
+                buf[pos] = base_byte(c0)
+                buf[pos + 1] = base_byte(c1)
+                buf[pos + 2] = base_byte(c2)
+                pos += 3
+            }
+            buf[pos] = 84
+            buf[pos + 1] = 65
+            buf[pos + 2] = 65
+        }
+    }
+
+    // Embed 20 reverse-strand genes (TTA ... CAT = revcomp of ATG ... TAA)
+    for g in 0..20 {
+        start := 1800 + g * 5500
+        if start + 350 < length {
+            buf[start] = 84
+            buf[start + 1] = 84
+            buf[start + 2] = 65
+            n_codons := 50 + (g % 20)
+            mut pos := start + 3
+            for _ in 0..n_codons {
+                seed = (seed * 1103515245 + 12345) & 2147483647
+                mut c0 := (seed >> 16) & 3
+                seed = (seed * 1103515245 + 12345) & 2147483647
+                c1 := (seed >> 16) & 3
+                seed = (seed * 1103515245 + 12345) & 2147483647
+                c2 := (seed >> 16) & 3
+                // Reverse-complement sense check: avoid TTA/CTA/TCA on + strand (revcomp of TAA/TAG/TGA)
+                if c2 == 0 and (c1 == 3 or c1 == 1) and (c0 == 3 or c0 == 1) {
+                    c0 = 2
+                }
+                buf[pos] = base_byte(c0)
+                buf[pos + 1] = base_byte(c1)
+                buf[pos + 2] = base_byte(c2)
+                pos += 3
+            }
+            buf[pos] = 67
+            buf[pos + 1] = 65
+            buf[pos + 2] = 84
+        }
+    }
+
+    bytes_to_str(buf)
+}
+
+fn generate_exon_and_reads(n_reads: i64) -> List<str> {
+    mut seed: i64 := 9001
+    rbuf: List<u8> := []
+    for _ in 0..250 {
+        seed = (seed * 1103515245 + 12345) & 2147483647
+        rbuf.push(base_byte((seed >> 16) & 3))
+    }
+    ref_exon := bytes_to_str(rbuf)
+    out: List<str> := [ref_exon]
+    for r in 0..n_reads {
+        qbuf: List<u8> := []
+        for i in 0..120 {
+            qbuf.push(ref_exon.byte_at(20 + i))
+        }
+        // Deterministic SNP mutations
+        for m in 0..4 {
+            pos := (r * 17 + m * 29) % 120
+            cur := qbuf[pos]
+            qbuf[pos] = if cur == 65 { 71 } elif cur == 67 { 84 } elif cur == 71 { 65 } else { 67 }
+        }
+        out.push(bytes_to_str(qbuf))
+    }
+    out
+}
+
+fq_path := "bioaz_bench_reads_tmp.fastq"
+_ := generate_fastq(fq_path, 10000, 150)!
+genome := generate_genome(120000)
+exon_pack := generate_exon_and_reads(100)
+ref_exon := exon_pack[0]
+mut_reads := exon_pack.slice(1, exon_pack.len)
+ref_window := ref_exon.slice(20, 140)
+
+print("=== Bioaz Complex Gene-Decoding Benchmark (Astez) ===")
+
+t_total0 := time.now()
+
+// Stage 1: Streaming FASTQ Decode + Arena Phred QC (10,000 reads = 1.5M bases)
+t1 := time.now()
+qc := stream_fastq_qc(fq_path, 20.0)!
+dt1 := (time.now() - t1) * 1000.0
+
+// Stage 2: 6-Frame Genome ORF Decoding & Protein Translation (120,000 bp)
+t2 := time.now()
+orfs := find_orfs(genome, 45)
+mut total_aa: i64 := 0
+mut longest_aa: i64 := 0
+for o in orfs {
+    total_aa += o.aa_len
+    if o.aa_len > longest_aa {
+        longest_aa = o.aa_len
+    }
+}
+gc_pct := gc_content(genome)
+entropy := shannon_entropy(genome)
+dt2 := (time.now() - t2) * 1000.0
+
+// Stage 3: Canonical 2-Bit 21-mer Spectrum Counting (120,000 bp)
+t3 := time.now()
+kmers := count_kmers_canonical(genome, 21)
+keys := kmers.keys()
+mut max_kmer_freq: i64 := 0
+for k in keys {
+    cnt := kmers[k]
+    if cnt > max_kmer_freq {
+        max_kmer_freq = cnt
+    }
+}
+dt3 := (time.now() - t3) * 1000.0
+
+// Stage 4: 100x Smith-Waterman Local Alignments (3,000,000 DP cells) + SNP Ti/Tv Calling
+t4 := time.now()
+mut total_sw_score: i64 := 0
+mut total_snps: i64 := 0
+mut ti_cnt: i64 := 0
+mut tv_cnt: i64 := 0
+for rd in mut_reads {
+    aln := smith_waterman(rd, ref_exon)
+    total_sw_score += aln.score
+    snps := call_snps(ref_window, rd)
+    total_snps += snps.len
+    for s in snps {
+        if s.is_transition { ti_cnt += 1 } else { tv_cnt += 1 }
+    }
+}
+dt4 := (time.now() - t4) * 1000.0
+
+dt_total := (time.now() - t_total0) * 1000.0
+
+// Stage 5: 4-Thread Parallel Smith-Waterman (OS Threads, zero GIL)
+t5 := time.now()
+w0 := spawn(() -> {
+    mut s: i64 := 0
+    for i in 0..25 { s += smith_waterman(mut_reads[i], ref_exon).score }
+    s
+})
+w1 := spawn(() -> {
+    mut s: i64 := 0
+    for i in 25..50 { s += smith_waterman(mut_reads[i], ref_exon).score }
+    s
+})
+w2 := spawn(() -> {
+    mut s: i64 := 0
+    for i in 50..75 { s += smith_waterman(mut_reads[i], ref_exon).score }
+    s
+})
+w3 := spawn(() -> {
+    mut s: i64 := 0
+    for i in 75..100 { s += smith_waterman(mut_reads[i], ref_exon).score }
+    s
+})
+par_sw := w0.join() + w1.join() + w2.join() + w3.join()
+dt5 := (time.now() - t5) * 1000.0
+
+// Clinical check sample
+egfr := egfr_ckd_epi_2021(1.1, 52.0, false)
+pk := pk_one_compartment(120.0, 6.0, 12.0)
+lfc := log2_fold_change(95.0, 15.0, 1.0)
+
+print("Stage 1 [FASTQ QC 1.5M bp]: reads=$(qc.total_reads) passed=$(qc.passed_reads) gc_bases=$(qc.gc_bases) q30=$(qc.q30_bases) mean_q=$(qc.mean_phred) | $(dt1) ms")
+print("Stage 2 [6-Frame ORFs 120kb]: orfs=$(orfs.len) total_aa=$total_aa longest_aa=$longest_aa gc=$gc_pct H=$entropy | $(dt2) ms")
+print("Stage 3 [21-mer 2-bit 120kb]: unique=$(kmers.len) max_freq=$max_kmer_freq | $(dt3) ms")
+print("Stage 4 [100x SW + SNPs]: sw_score=$total_sw_score snps=$total_snps ti=$ti_cnt tv=$tv_cnt | $(dt4) ms")
+print("Stage 5 [4-Thread Parallel SW]: par_score=$par_sw | $(dt5) ms")
+print("Clinical [eGFR/PK/LFC]: egfr=$egfr pk=$pk log2fc=$lfc")
+print("TOTAL (Stages 1-4): $(dt_total) ms")
+fs.remove(fq_path)!

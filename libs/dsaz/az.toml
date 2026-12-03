@@ -1,0 +1,6 @@
+[package]
+name = "dsaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Systems data structures: MinHeap, RingBuf, Disjoint-Set Union (DSU), Fenwick Tree & BitSet for Astez"

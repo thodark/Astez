@@ -1,0 +1,6 @@
+[package]
+name = "strx"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Extended ASCII string utilities: padding, slugify, camel/snake case, counting & joining for Astez"

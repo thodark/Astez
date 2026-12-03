@@ -1,0 +1,6 @@
+[package]
+name = "randaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Deterministic PRNG, uniform/Gaussian/exponential distributions & Fisher-Yates shuffle for Astez"

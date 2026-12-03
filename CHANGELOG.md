@@ -6,6 +6,37 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [0.2.0] - 2026-12-03
+
+Major ecosystem, bioinformatics, and compiler milestone introducing **25 official reusable libraries** under `libs/`, multi-compiler Native AOT (`GCC` / `Clang` / auto-detected `MSVC`), streaming file & map optimizations, and cross-platform CI.
+
+### Added
+- **25 Official Dual-Mode Libraries ([`libs/README.md`](libs/README.md)):**
+  - **Bioinformatics & Medicine:** [`bioaz`](libs/bioaz/) (DNA/RNA/protein 6-frame ORF decoding, FASTA/FASTQ streaming, 2-bit canonical k-mers, Smith-Waterman alignment, eGFR/NEWS2 clinical scores), [`chemaz`](libs/chemaz/), [`medimg`](libs/medimg/), [`epidemic`](libs/epidemic/), [`signalaz`](libs/signalaz/).
+  - **Math, Stats & ML:** [`statz`](libs/statz/), [`linalg`](libs/linalg/), [`mlaz`](libs/mlaz/), [`numaz`](libs/numaz/), [`randaz`](libs/randaz/).
+  - **Algorithms & Data Structures:** [`sortaz`](libs/sortaz/), [`dsaz`](libs/dsaz/), [`graphaz`](libs/graphaz/), [`textalg`](libs/textalg/).
+  - **Parsing, Strings, Paths, Hashing & Compression:** [`csvaz`](libs/csvaz/), [`cfgaz`](libs/cfgaz/), [`strx`](libs/strx/), [`pathaz`](libs/pathaz/), [`hashaz`](libs/hashaz/), [`codecaz`](libs/codecaz/), [`compressaz`](libs/compressaz/) (BWT/MTF/RLE).
+  - **Calendar, Finance, Geometry & CLI UX:** [`dateaz`](libs/dateaz/), [`finaz`](libs/finaz/), [`geoaz`](libs/geoaz/), [`termaz`](libs/termaz/).
+  - Added omnibus integration test/demo [`examples/ecosystem_25_libs_demo.az`](examples/ecosystem_25_libs_demo.az) verifying all 25 libraries end-to-end on both Register VM and Native AOT (`269.5 KB`).
+- **Bioinformatics Benchmark (`examples/bioaz_genome_bench.az` vs Python 3.13):**
+  - End-to-end 4-stage genomics pipeline verified with identical outputs: **81.49 ms** Native AOT vs **730.88 ms** Python 3.13 (**9.0×** faster overall, **27.3×** single-thread & **78.8×** 4-thread Smith-Waterman).
+- **Multi-Compiler Native AOT & Library Tooling (`astez-codegen`, `astez-parser`, `astez-cli`):**
+  - Auto-discovery for **GCC**, **Clang**, and **Visual Studio MSVC `cl.exe` + Windows SDK** on Windows.
+  - Added `-l`, `-L`, `--cc`, `--native-cpu`, and `[native]` manifest linking options plus `vyloz new --lib <name>` scaffolding.
+  - Automatic package resolution for `libs/<pkg>/`, `az.toml [dependencies]`, and `ASTEZ_LIB_PATH`.
+- **Runtime & Stdlib Parity (`astez-vm`, `astez-codegen`, `astez-types`):**
+  - `fs.open` streaming `File` handles (`.read_line()`, `.close()`), native open-addressing `Map<i64, i64>` / `Map<str, i64>`, and VM O(1) lazy map indexing.
+  - `ord()`, `chr()`, `bytes_to_str()`, `str.byte_at()`, `str.slice()`, `str.byte_len()`, `list.clear()`, `list.reverse()`, `list.slice()`, `map.get()`, `math.log()`, `math.log2()`, `math.log10()`, `math.exp()`, and `Result<Struct|List, str>` boxing.
+- **Cross-Platform GitHub Actions CI (`.github/workflows/ci.yml`):**
+  - Automated matrix builds & tests on `ubuntu-latest`, `windows-latest`, and `macos-latest`.
+
+### Fixed
+- **Native AOT Implicit Tail Returns (`astez-codegen`):** Functions returning values via trailing `if`/`elif`/`else` or `match` blocks now properly emit C `return` statements across every branch.
+- **Register VM 256-Constant Ceiling (`astez-bytecode`, `astez-vm`):** Added register-keyed fallback opcodes (`GetFieldReg`, `GetOptFieldReg`, `SetFieldReg`, `BindMethodReg`, `MakeEnumReg`, `MatchVariantReg`, opcodes `64..=69`) so large multi-library modules (>255 constants) execute cleanly without `u8` operand panics.
+- **Strict `-std=c11` POSIX Portability (`astez-codegen`):** Replaced `usleep()` with `_POSIX_C_SOURCE 200809L` `nanosleep()` in the embedded C11 runtime prelude.
+
+---
+
 ## [0.1.1] - 2026-11-29
 
 Bug fixes, stdlib compatibility aliases, and developer-experience improvements discovered while building real-world multi-module Windows applications (`GhostMonitor`, 17 `.az` modules / 95 functions). **100% backward compatible with `0.1.0`.**
@@ -65,5 +96,6 @@ Initial public release of the **Astez (`.az`)** programming language and **`vylo
   - Zero-dependency JSON-RPC Language Server (`vyloz lsp`: diagnostics, completion, go-to-definition, symbol hover, formatting, rename).
   - Pre-packaged VS Code / Antigravity IDE extension (`editors/astez-lang-0.1.0.vsix`) with TextMate grammar, `.az` file icons, and Run/Test/Build/Format commands.
 
+[0.2.0]: https://github.com/thodark/Astez/compare/v0.1.1...v0.2.0
 [0.1.1]: https://github.com/thodark/Astez/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/thodark/Astez/releases/tag/v0.1.0

@@ -1,0 +1,16 @@
+from strx import repeat_str, reverse_str, pad_left, pad_right, is_ascii_digit, is_ascii_alpha, is_ascii_alnum, slugify, camel_to_snake, snake_to_camel, count_substr, strip_prefix, strip_suffix, join_str
+
+fn test_strx() {
+    assert(repeat_str("ab", 3) == "ababab", "repeat")
+    assert(reverse_str("Astez") == "zetsA", "reverse")
+    assert(pad_left("42", 5, "0") == "00042", "pad_left")
+    assert(pad_right("hi", 4, ".") == "hi..", "pad_right")
+    assert(is_ascii_digit("12345") and not is_ascii_digit("12a"), "digits")
+    assert(is_ascii_alpha("BioAz") and is_ascii_alnum("BioAz2026"), "alpha/alnum")
+    assert(slugify("Hello, Astez World 2026!") == "hello-astez-world-2026", "slugify")
+    assert(camel_to_snake("bioSeqCount") == "bio_seq_count", "camel->snake")
+    assert(snake_to_camel("bio_seq_count") == "bioSeqCount", "snake->camel")
+    assert(count_substr("ATATAT", "AT") == 3, "count_substr")
+    assert(strip_prefix("chr17", "chr") == "17" and strip_suffix("genome.fastq", ".fastq") == "genome", "strip")
+    assert(join_str(["A", "C", "G", "T"], "-") == "A-C-G-T", "join_str")
+}

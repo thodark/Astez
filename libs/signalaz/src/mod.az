@@ -1,0 +1,129 @@
+// signalaz — 1D digital signal processing (moving average, EMA, convolution, peak/R-wave BPM, DFT)
+
+pub fn moving_average(xs: List<f64>, win: i64) -> List<f64> {
+    n := xs.len
+    out: List<f64> := []
+    if n == 0 or win <= 0 { return out }
+    mut run_sum := 0.0
+    for i in 0..n {
+        run_sum += xs[i]
+        if i >= win {
+            run_sum -= xs[i - win]
+        }
+        denom := if i + 1 < win { i + 1 } else { win }
+        out.push(run_sum / float(denom))
+    }
+    out
+}
+
+pub fn ema_filter(xs: List<f64>, alpha: f64) -> List<f64> {
+    out: List<f64> := []
+    if xs.len == 0 { return out }
+    mut cur := xs[0]
+    out.push(cur)
+    for i in 1..xs.len {
+        cur = alpha * xs[i] + (1.0 - alpha) * cur
+        out.push(cur)
+    }
+    out
+}
+
+pub fn convolve_1d(sig: List<f64>, kernel: List<f64>) -> List<f64> {
+    ns := sig.len
+    nk := kernel.len
+    out: List<f64> := []
+    if ns == 0 or nk == 0 { return out }
+    total := ns + nk - 1
+    for n in 0..total {
+        mut acc := 0.0
+        for k in 0..nk {
+            si := n - k
+            if si >= 0 and si < ns {
+                acc += sig[si] * kernel[k]
+            }
+        }
+        out.push(acc)
+    }
+    out
+}
+
+pub fn rms_energy(xs: List<f64>) -> f64 {
+    n := xs.len
+    if n == 0 { return 0.0 }
+    mut acc := 0.0
+    for v in xs {
+        acc += v * v
+    }
+    math.sqrt(acc / float(n))
+}
+
+pub fn zero_crossing_rate(xs: List<f64>) -> f64 {
+    n := xs.len
+    if n <= 1 { return 0.0 }
+    mut crossings: i64 := 0
+    for i in 1..n {
+        if (xs[i - 1] >= 0.0 and xs[i] < 0.0) or (xs[i - 1] < 0.0 and xs[i] >= 0.0) {
+            crossings += 1
+        }
+    }
+    float(crossings) / float(n - 1)
+}
+
+pub fn peak_detect(xs: List<f64>, thresh: f64, min_dist: i64) -> List<i64> {
+    peaks: List<i64> := []
+    n := xs.len
+    if n < 3 { return peaks }
+    mut last_idx: i64 := -min_dist - 1
+    for i in 1..(n - 1) {
+        if xs[i] >= thresh and xs[i] > xs[i - 1] and xs[i] >= xs[i + 1] {
+            if i - last_idx >= min_dist {
+                peaks.push(i)
+                last_idx = i
+            }
+        }
+    }
+    peaks
+}
+
+pub fn heart_rate_bpm(peak_indices: List<i64>, sample_rate_hz: f64) -> f64 {
+    if peak_indices.len < 2 or sample_rate_hz <= 0.0 { return 0.0 }
+    mut rr_sum: i64 := 0
+    for i in 1..peak_indices.len {
+        rr_sum += peak_indices[i] - peak_indices[i - 1]
+    }
+    mean_rr_sec := float(rr_sum) / (float(peak_indices.len - 1) * sample_rate_hz)
+    if mean_rr_sec <= 0.0 { return 0.0 }
+    60.0 / mean_rr_sec
+}
+
+pub fn hann_window(n: i64) -> List<f64> {
+    out: List<f64> := []
+    if n <= 0 { return out }
+    if n == 1 {
+        out.push(1.0)
+        return out
+    }
+    for i in 0..n {
+        w := 0.5 * (1.0 - math.cos((2.0 * math.pi * float(i)) / float(n - 1)))
+        out.push(w)
+    }
+    out
+}
+
+pub fn dft_magnitude(xs: List<f64>) -> List<f64> {
+    n := xs.len
+    mags: List<f64> := []
+    if n == 0 { return mags }
+    half := n / 2 + 1
+    for k in 0..half {
+        mut re := 0.0
+        mut im := 0.0
+        for i in 0..n {
+            angle := (2.0 * math.pi * float(k) * float(i)) / float(n)
+            re += xs[i] * math.cos(angle)
+            im -= xs[i] * math.sin(angle)
+        }
+        mags.push(math.sqrt(re * re + im * im))
+    }
+    mags
+}

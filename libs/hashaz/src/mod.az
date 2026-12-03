@@ -1,0 +1,114 @@
+// hashaz — Checksums (CRC-32, Adler-32), Hashing (FNV-1a, DJB2, Mix64) & Bloom Filter
+
+pub fn fnv1a_32(s: str) -> i64 {
+    mut h: i64 := 2166136261
+    for i in 0..s.byte_len {
+        h = ((h ^ s.byte_at(i)) * 16777619) & 4294967295
+    }
+    h
+}
+
+pub fn fnv1a_64(s: str) -> i64 {
+    mut h1: i64 := 2166136261
+    mut h2: i64 := 33554467
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        h1 = ((h1 ^ b) * 16777619) & 4294967295
+        h2 = ((h2 ^ (b + 17)) * 2246822519) & 2147483647
+    }
+    (h2 << 32) | h1
+}
+
+pub fn djb2(s: str) -> i64 {
+    mut h: i64 := 5381
+    for i in 0..s.byte_len {
+        h = (((h << 5) + h) + s.byte_at(i)) & 4294967295
+    }
+    h
+}
+
+pub fn adler32(s: str) -> i64 {
+    mut a: i64 := 1
+    mut b: i64 := 0
+    for i in 0..s.byte_len {
+        a = (a + s.byte_at(i)) % 65521
+        b = (b + a) % 65521
+    }
+    (b << 16) | a
+}
+
+// Standard IEEE 802.3 CRC-32 (e.g. crc32("123456789") == 0xCBF43926 == 3421780262).
+pub fn crc32(s: str) -> i64 {
+    mut crc: i64 := 4294967295
+    for i in 0..s.byte_len {
+        crc = crc ^ s.byte_at(i)
+        for _ in 0..8 {
+            if (crc & 1) == 1 {
+                crc = (crc >> 1) ^ 3988292384
+            } else {
+                crc = crc >> 1
+            }
+        }
+    }
+    crc ^ 4294967295
+}
+
+pub fn mix64(x: i64) -> i64 {
+    mut z := (x ^ (x >> 16)) & 2147483647
+    z = (z * 73244475) & 2147483647
+    z = (z ^ (z >> 15)) * 668265263
+    z = z & 2147483647
+    z ^ (z >> 16)
+}
+
+pub fn hex_u32(v: i64) -> str {
+    digits := "0123456789abcdef"
+    buf: List<u8> := []
+    mut shift: i64 := 28
+    while shift >= 0 {
+        nib := (v >> shift) & 15
+        buf.push(digits.byte_at(nib))
+        shift -= 4
+    }
+    bytes_to_str(buf)
+}
+
+pub type BloomFilter {
+    pub words: List<i64>
+    pub n_bits: i64
+}
+
+pub fn make_bloom(n_bits: i64) -> BloomFilter {
+    nb := if n_bits < 64 { 64 } else { n_bits }
+    n_words := (nb + 61) / 62
+    ws: List<i64> := []
+    for _ in 0..n_words { ws.push(0) }
+    BloomFilter(ws, nb)
+}
+
+on BloomFilter {
+    pub fn insert_str(mut self, s: str) -> void {
+        h1 := fnv1a_32(s) % self.n_bits
+        h2 := djb2(s) % self.n_bits
+        h3 := adler32(s) % self.n_bits
+        for pos in [h1, h2, h3] {
+            w := pos / 62
+            b := pos % 62
+            self.words[w] = self.words[w] | (1 << b)
+        }
+    }
+
+    pub fn might_contain(self, s: str) -> bool {
+        h1 := fnv1a_32(s) % self.n_bits
+        h2 := djb2(s) % self.n_bits
+        h3 := adler32(s) % self.n_bits
+        for pos in [h1, h2, h3] {
+            w := pos / 62
+            b := pos % 62
+            if ((self.words[w] >> b) & 1) == 0 {
+                return false
+            }
+        }
+        true
+    }
+}

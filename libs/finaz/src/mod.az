@@ -1,0 +1,90 @@
+// finaz — Corporate finance, loans, portfolio metrics & technical indicators
+
+pub fn compound_interest(principal: f64, rate: f64, periods_per_year: f64, years: f64) -> f64 =
+    principal * math.pow(1.0 + rate / periods_per_year, periods_per_year * years)
+
+pub fn future_value_annuity(pmt: f64, rate: f64, n_periods: i64) -> f64 {
+    if rate == 0.0 { return pmt * float(n_periods) }
+    pmt * ((math.pow(1.0 + rate, float(n_periods)) - 1.0) / rate)
+}
+
+pub fn present_value(fv: f64, rate: f64, n_periods: i64) -> f64 =
+    fv / math.pow(1.0 + rate, float(n_periods))
+
+pub fn npv(rate: f64, cashflows: List<f64>) -> f64 {
+    mut acc := 0.0
+    for t in 0..cashflows.len {
+        acc += cashflows[t] / math.pow(1.0 + rate, float(t))
+    }
+    acc
+}
+
+pub fn irr(cashflows: List<f64>) -> f64 {
+    mut lo := -0.95
+    mut hi := 5.0
+    mut v_lo := npv(lo, cashflows)
+    for _ in 0..80 {
+        mid := 0.5 * (lo + hi)
+        v_mid := npv(mid, cashflows)
+        if (v_lo >= 0.0 and v_mid >= 0.0) or (v_lo < 0.0 and v_mid < 0.0) {
+            lo = mid
+            v_lo = v_mid
+        } else {
+            hi = mid
+        }
+    }
+    0.5 * (lo + hi)
+}
+
+pub fn pmt_loan(principal: f64, annual_rate: f64, months: i64) -> f64 {
+    r := annual_rate / 12.0
+    if r == 0.0 { return principal / float(months) }
+    fac := math.pow(1.0 + r, float(months))
+    (principal * r * fac) / (fac - 1.0)
+}
+
+pub fn cagr(start_val: f64, end_val: f64, years: f64) -> f64 =
+    math.pow(end_val / start_val, 1.0 / years) - 1.0
+
+pub fn sharpe_ratio(returns: List<f64>, risk_free: f64 = 0.0, periods_per_year: f64 = 252.0) -> f64 {
+    n := returns.len
+    if n < 2 { return 0.0 }
+    mut sum := 0.0
+    for r in returns { sum += r - risk_free }
+    mu := sum / float(n)
+    mut ss := 0.0
+    for r in returns {
+        d := (r - risk_free) - mu
+        ss += d * d
+    }
+    sd := math.sqrt(ss / float(n - 1))
+    if sd <= 0.0 { return 0.0 }
+    (mu / sd) * math.sqrt(periods_per_year)
+}
+
+pub fn max_drawdown(equity_curve: List<f64>) -> f64 {
+    if equity_curve.len == 0 { return 0.0 }
+    mut peak := equity_curve[0]
+    mut best_dd := 0.0
+    for v in equity_curve {
+        if v > peak { peak = v }
+        if peak > 0.0 {
+            dd := (peak - v) / peak
+            if dd > best_dd { best_dd = dd }
+        }
+    }
+    best_dd
+}
+
+pub fn ema_series(prices: List<f64>, period: i64) -> List<f64> {
+    out: List<f64> := []
+    if prices.len == 0 { return out }
+    alpha := 2.0 / float(period + 1)
+    mut cur := prices[0]
+    out.push(cur)
+    for i in 1..prices.len {
+        cur = alpha * prices[i] + (1.0 - alpha) * cur
+        out.push(cur)
+    }
+    out
+}

@@ -1,0 +1,6 @@
+[package]
+name = "medimg"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "2D grayscale biomedical image processing, Otsu thresholding, Sobel edges & convolution filters for Astez"

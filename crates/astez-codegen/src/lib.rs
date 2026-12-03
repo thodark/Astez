@@ -60,9 +60,8 @@ print("dot=$(v1.dot(v2)) fib20=$(fib(20))")
         let res = build_native(
             &parsed.program,
             &BuildOptions {
-                output_path: exe_path.clone(),
                 release: true,
-                keep_c: false,
+                ..BuildOptions::new(exe_path.clone())
             },
         )
         .expect("native build failed");
@@ -117,9 +116,8 @@ match st {
         let res = build_native(
             &parsed.program,
             &BuildOptions {
-                output_path: exe_path.clone(),
                 release: true,
-                keep_c: false,
+                ..BuildOptions::new(exe_path.clone())
             },
         )
         .expect("native arena build failed");
@@ -188,9 +186,8 @@ print("msg=$msg joined=$joined")
         let res = build_native(
             &parsed.program,
             &BuildOptions {
-                output_path: exe_path.clone(),
                 release: true,
-                keep_c: false,
+                ..BuildOptions::new(exe_path.clone())
             },
         )
         .expect("native full build failed");
@@ -228,9 +225,8 @@ print("win32_ok pid=$pid pow=$(math.pow(2.0, 4.0)) ms=$(time.now_ms())")
         let res = build_native(
             &parsed.program,
             &BuildOptions {
-                output_path: exe_path.clone(),
                 release: true,
-                keep_c: false,
+                ..BuildOptions::new(exe_path.clone())
             },
         )
         .expect("win32 FFI native build failed");
@@ -242,5 +238,164 @@ print("win32_ok pid=$pid pow=$(math.pow(2.0, 4.0)) ms=$(time.now_ms())")
         let stdout = String::from_utf8_lossy(&run.stdout);
         assert!(stdout.contains("win32_ok pid="), "stdout: {}", stdout);
         assert!(stdout.contains("pow=16"), "stdout: {}", stdout);
+    }
+
+    #[test]
+    fn compiles_and_executes_bio_maps_bytes_streaming_and_struct_results() {
+        let temp_txt = std::env::temp_dir().join(format!(
+            "astez_bio_stream_{}.txt",
+            std::process::id()
+        ));
+        let temp_txt_escaped = temp_txt.to_string_lossy().replace('\\', "/");
+        let src = format!(
+            r#"
+type Summary {{
+    lines: i64
+    total_len: i64
+}}
+
+fn count_file(path: str) -> Summary ! str {{
+    f := fs.open(path)!
+    mut lines: i64 := 0
+    mut total_len: i64 := 0
+    mut line := f.read_line()
+    while line != nil {{
+        lines += 1
+        total_len += line.len
+        line = f.read_line()
+    }}
+    f.close()
+    Ok(Summary(lines, total_len))
+}}
+
+buf: List<u8> := []
+buf.push(65)
+buf.push(67)
+buf.push(71)
+buf.push(84)
+dna := bytes_to_str(buf)
+assert(dna == "ACGT", "bytes_to_str")
+assert(dna.byte_at(1) == 67, "byte_at")
+assert(dna.slice(1, 3) == "CG", "slice")
+
+counts: Map<i64, i64> := #{{}}
+counts[10] += 3
+counts[10] += 2
+counts[20] = 7
+assert(counts.len == 2, "map len")
+assert(counts.get(10, 0) == 5, "map get")
+assert(counts.has(20), "map has")
+
+str_counts: Map<str, i64> := #{{"ATG": 4}}
+str_counts["ATG"] += 1
+assert(str_counts["ATG"] == 5, "str map")
+
+fs.write_text("{path}", "ACGT\nTGCA\n")!
+sum := count_file("{path}")!
+print("dna=$dna lines=$(sum.lines) total=$(sum.total_len) log2=$(math.log2(8.0))")
+"#,
+            path = temp_txt_escaped
+        );
+
+        let parsed = parse_source(&src, FileId(0));
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+
+        let exe_path = std::env::temp_dir().join(format!(
+            "astez_bio_aot_test_{}.exe",
+            std::process::id()
+        ));
+        let res = build_native(
+            &parsed.program,
+            &BuildOptions {
+                release: true,
+                ..BuildOptions::new(exe_path.clone())
+            },
+        )
+        .expect("bio AOT build failed");
+        assert!(res.diagnostics.is_empty(), "{:?}", res.diagnostics);
+
+        let run = Command::new(&exe_path).output().expect("failed to run");
+        let _ = std::fs::remove_file(&exe_path);
+        let _ = std::fs::remove_file(&temp_txt);
+        assert!(
+            run.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            stdout.contains("dna=ACGT lines=2 total=8 log2=3"),
+            "stdout: {}",
+            stdout
+        );
+    }
+
+    #[test]
+    fn compiles_and_executes_native_implicit_tail_if_and_match_returns() {
+        let src = r#"
+enum Kind {
+    Pos(i64)
+    Neg(i64)
+    Zero
+}
+
+fn sigmoid_like(x: f64) -> f64 {
+    if x >= 0.0 {
+        1.0 / (1.0 + math.exp(-x))
+    } elif x < -10.0 {
+        0.0
+    } else {
+        ex := math.exp(x)
+        ex / (1.0 + ex)
+    }
+}
+
+fn eval_kind(k: Kind) -> i64 {
+    match k {
+        Kind.Pos(v) => v * 2
+        Kind.Neg(v) => {
+            neg := -v
+            neg
+        }
+        Kind.Zero => 0
+    }
+}
+
+s1 := sigmoid_like(0.0)
+s2 := sigmoid_like(-2.0)
+a := eval_kind(Kind.Pos(7))
+b := eval_kind(Kind.Neg(5))
+c := eval_kind(Kind.Zero)
+assert(s1 == 0.5, "s1")
+assert(s2 > 0.11 and s2 < 0.13, "s2")
+assert(a == 14 and b == -5 and c == 0, "kind")
+print("tail_ok")
+"#;
+        let parsed = parse_source(src, FileId(0));
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+
+        let exe_path = std::env::temp_dir().join(format!(
+            "astez_tail_ret_test_{}.exe",
+            std::process::id()
+        ));
+        let res = build_native(
+            &parsed.program,
+            &BuildOptions {
+                release: true,
+                ..BuildOptions::new(exe_path.clone())
+            },
+        )
+        .expect("tail return AOT build failed");
+        assert!(res.diagnostics.is_empty(), "{:?}", res.diagnostics);
+
+        let run = Command::new(&exe_path).output().expect("failed to run");
+        let _ = std::fs::remove_file(&exe_path);
+        assert!(
+            run.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(stdout.contains("tail_ok"), "stdout: {}", stdout);
     }
 }

@@ -1,0 +1,6 @@
+[package]
+name = "linalg"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "3D Euclidean vectors, flat dense matrices, multiplication, determinant & Gaussian elimination solver for Astez"

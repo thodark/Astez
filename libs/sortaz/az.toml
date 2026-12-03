@@ -1,0 +1,6 @@
+[package]
+name = "sortaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Sorting algorithms (quicksort, mergesort), binary search, lower/upper bounds & selection for Astez"

@@ -771,7 +771,7 @@ impl Vm {
                 OpCode::AddImm => {
                     let lv = self.stack[base + instr.b() as usize];
                     let imm = instr.c() as i8 as i64;
-                    let res = if let Some(a) = lv.as_int() {
+                    let res = if let Some(a) = self.heap.as_int(lv) {
                         Value::try_int(a.wrapping_add(imm))
                             .unwrap_or_else(|| self.heap.make_int(a.wrapping_add(imm)))
                     } else if let Some(a) = self.heap.as_number_f64(lv) {
@@ -784,7 +784,7 @@ impl Vm {
                 OpCode::SubImm => {
                     let lv = self.stack[base + instr.b() as usize];
                     let imm = instr.c() as i8 as i64;
-                    let res = if let Some(a) = lv.as_int() {
+                    let res = if let Some(a) = self.heap.as_int(lv) {
                         Value::try_int(a.wrapping_sub(imm))
                             .unwrap_or_else(|| self.heap.make_int(a.wrapping_sub(imm)))
                     } else if let Some(a) = self.heap.as_number_f64(lv) {
@@ -799,7 +799,7 @@ impl Vm {
                 OpCode::LtImm => {
                     let lv = self.stack[base + instr.b() as usize];
                     let imm = instr.c() as i8 as i64;
-                    let cmp = if let Some(a) = lv.as_int() {
+                    let cmp = if let Some(a) = self.heap.as_int(lv) {
                         a < imm
                     } else if let Some(a) = self.heap.as_number_f64(lv) {
                         a < imm as f64
@@ -811,7 +811,7 @@ impl Vm {
                 OpCode::LeImm => {
                     let lv = self.stack[base + instr.b() as usize];
                     let imm = instr.c() as i8 as i64;
-                    let cmp = if let Some(a) = lv.as_int() {
+                    let cmp = if let Some(a) = self.heap.as_int(lv) {
                         a <= imm
                     } else if let Some(a) = self.heap.as_number_f64(lv) {
                         a <= imm as f64
@@ -823,7 +823,7 @@ impl Vm {
                 OpCode::Add => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (lv.as_int(), rv.as_int()) {
+                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         Value::try_int(a.wrapping_add(b))
                             .unwrap_or_else(|| self.heap.make_int(a.wrapping_add(b)))
                     } else if let (Some(a), Some(b)) =
@@ -848,7 +848,7 @@ impl Vm {
                 OpCode::Sub => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (lv.as_int(), rv.as_int()) {
+                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         Value::try_int(a.wrapping_sub(b))
                             .unwrap_or_else(|| self.heap.make_int(a.wrapping_sub(b)))
                     } else if let (Some(a), Some(b)) =
@@ -867,7 +867,7 @@ impl Vm {
                 OpCode::Mul => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (lv.as_int(), rv.as_int()) {
+                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         self.heap.make_int(a.wrapping_mul(b))
                     } else if let (Some(a), Some(b)) =
                         (self.heap.as_number_f64(lv), self.heap.as_number_f64(rv))
@@ -885,7 +885,7 @@ impl Vm {
                 OpCode::Div => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (lv.as_int(), rv.as_int()) {
+                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         if b == 0 {
                             return Err(RuntimeError::new("division by zero"));
                         }
@@ -906,7 +906,7 @@ impl Vm {
                 OpCode::Mod => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (lv.as_int(), rv.as_int()) {
+                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         if b == 0 {
                             return Err(RuntimeError::new("modulo by zero"));
                         }
@@ -996,7 +996,7 @@ impl Vm {
                 OpCode::Lt | OpCode::Le | OpCode::Gt | OpCode::Ge => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let cmp = if let (Some(a), Some(b)) = (lv.as_int(), rv.as_int()) {
+                    let cmp = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         match op {
                             OpCode::Lt => a < b,
                             OpCode::Le => a <= b,
@@ -1220,24 +1220,43 @@ impl Vm {
                     let val = self.stack[base + instr.c() as usize];
                     self.set_index(obj, idx, val)?;
                 }
-                OpCode::GetField | OpCode::GetOptField => {
+                OpCode::GetField
+                | OpCode::GetOptField
+                | OpCode::GetFieldReg
+                | OpCode::GetOptFieldReg => {
                     let obj = self.stack[base + instr.b() as usize];
-                    if op == OpCode::GetOptField && obj.is_nil() {
+                    if (op == OpCode::GetOptField || op == OpCode::GetOptFieldReg) && obj.is_nil() {
                         self.stack[base + instr.a() as usize] = Value::NIL;
                         continue;
                     }
-                    let field = match &self.protos[proto_idx].constants[instr.c() as usize] {
-                        Constant::Str(s) => s.clone(),
-                        _ => unreachable!(),
+                    let field = if op == OpCode::GetField || op == OpCode::GetOptField {
+                        match &self.protos[proto_idx].constants[instr.c() as usize] {
+                            Constant::Str(s) => s.clone(),
+                            _ => unreachable!(),
+                        }
+                    } else {
+                        let name_val = self.stack[base + instr.c() as usize];
+                        self.heap
+                            .as_str(name_val)
+                            .ok_or_else(|| RuntimeError::new("field name register is not a string"))?
+                            .to_string()
                     };
                     let val = self.get_field(obj, &field)?;
                     self.stack[base + instr.a() as usize] = val;
                 }
-                OpCode::SetField => {
+                OpCode::SetField | OpCode::SetFieldReg => {
                     let obj = self.stack[base + instr.a() as usize];
-                    let field = match &self.protos[proto_idx].constants[instr.b() as usize] {
-                        Constant::Str(s) => s.clone(),
-                        _ => unreachable!(),
+                    let field = if op == OpCode::SetField {
+                        match &self.protos[proto_idx].constants[instr.b() as usize] {
+                            Constant::Str(s) => s.clone(),
+                            _ => unreachable!(),
+                        }
+                    } else {
+                        let name_val = self.stack[base + instr.b() as usize];
+                        self.heap
+                            .as_str(name_val)
+                            .ok_or_else(|| RuntimeError::new("field name register is not a string"))?
+                            .to_string()
                     };
                     let val = self.stack[base + instr.c() as usize];
                     self.set_field(obj, &field, val)?;
@@ -1279,11 +1298,19 @@ impl Vm {
                     });
                     self.stack[base + instr.a() as usize] = ty_val;
                 }
-                OpCode::BindMethod => {
+                OpCode::BindMethod | OpCode::BindMethodReg => {
                     let ty_val = self.stack[base + instr.a() as usize];
-                    let m_name = match &self.protos[proto_idx].constants[instr.b() as usize] {
-                        Constant::Str(s) => s.clone(),
-                        _ => unreachable!(),
+                    let m_name = if op == OpCode::BindMethod {
+                        match &self.protos[proto_idx].constants[instr.b() as usize] {
+                            Constant::Str(s) => s.clone(),
+                            _ => unreachable!(),
+                        }
+                    } else {
+                        let name_val = self.stack[base + instr.b() as usize];
+                        self.heap
+                            .as_str(name_val)
+                            .ok_or_else(|| RuntimeError::new("method name register is not a string"))?
+                            .to_string()
                     };
                     let method_val = self.stack[base + instr.c() as usize];
                     let Some(id) = ty_val.as_obj() else {
@@ -1295,10 +1322,18 @@ impl Vm {
                         return Err(RuntimeError::new("`on` target is not a type"));
                     }
                 }
-                OpCode::MakeEnum => {
-                    let tag = match &self.protos[proto_idx].constants[instr.b() as usize] {
-                        Constant::Str(s) => s.clone(),
-                        _ => unreachable!(),
+                OpCode::MakeEnum | OpCode::MakeEnumReg => {
+                    let tag = if op == OpCode::MakeEnum {
+                        match &self.protos[proto_idx].constants[instr.b() as usize] {
+                            Constant::Str(s) => s.clone(),
+                            _ => unreachable!(),
+                        }
+                    } else {
+                        let tag_val = self.stack[base + instr.b() as usize];
+                        self.heap
+                            .as_str(tag_val)
+                            .ok_or_else(|| RuntimeError::new("enum tag register is not a string"))?
+                            .to_string()
                     };
                     let slot = base + instr.a() as usize;
                     let argc = instr.c() as usize;
@@ -1307,12 +1342,21 @@ impl Vm {
                         .heap
                         .alloc_val(HeapObj::EnumVariant { tag, fields });
                 }
-                OpCode::MatchVariant => {
+                OpCode::MatchVariant | OpCode::MatchVariantReg => {
                     let val = self.stack[base + instr.b() as usize];
-                    let expected_tag = match &self.protos[proto_idx].constants[instr.c() as usize] {
-                        Constant::Str(s) => s.as_str(),
-                        _ => unreachable!(),
+                    let expected_tag: String = if op == OpCode::MatchVariant {
+                        match &self.protos[proto_idx].constants[instr.c() as usize] {
+                            Constant::Str(s) => s.clone(),
+                            _ => unreachable!(),
+                        }
+                    } else {
+                        let tag_val = self.stack[base + instr.c() as usize];
+                        self.heap
+                            .as_str(tag_val)
+                            .ok_or_else(|| RuntimeError::new("variant tag register is not a string"))?
+                            .to_string()
                     };
+                    let expected_tag = expected_tag.as_str();
                     let matched = if let Some(id) = val.as_obj() {
                         match self.heap.get(id) {
                             HeapObj::EnumVariant { tag, .. } => {
@@ -1397,14 +1441,7 @@ impl Vm {
                 }
                 Ok(Value::char(chars[real as usize]))
             }
-            HeapObj::Map(entries) => {
-                for &(k, v) in entries {
-                    if self.heap.values_equal(k, idx) {
-                        return Ok(v);
-                    }
-                }
-                Ok(Value::NIL)
-            }
+            HeapObj::Map(_) => Ok(self.heap.map_find(id, idx).unwrap_or(Value::NIL)),
             _ => Err(RuntimeError::new(format!(
                 "cannot index type `{}`",
                 self.heap.type_name(obj)
@@ -1436,20 +1473,7 @@ impl Vm {
                 Ok(())
             }
             HeapObj::Map(_) => {
-                let existing = if let HeapObj::Map(entries) = self.heap.get(id) {
-                    entries
-                        .iter()
-                        .position(|&(k, _)| self.heap.values_equal(k, idx))
-                } else {
-                    None
-                };
-                if let HeapObj::Map(entries) = self.heap.get_mut(id) {
-                    if let Some(pos) = existing {
-                        entries[pos].1 = val;
-                    } else {
-                        entries.push((idx, val));
-                    }
-                }
+                self.heap.map_set(id, idx, val);
                 Ok(())
             }
             _ => Err(RuntimeError::new(format!(
@@ -1485,8 +1509,16 @@ impl Vm {
                 "count" => Ok(self.heap.make_int(self.heap.arena_count(region_idx) as i64)),
                 _ => Err(RuntimeError::new(format!("unknown arena field `.{}`", field))),
             },
+            HeapObj::FileReader(_) => match field {
+                "read_line" => Ok(self.bind_native(obj, "file.read_line", stdlib::file_read_line)),
+                "close" => Ok(self.bind_native(obj, "file.close", stdlib::file_close)),
+                _ => Err(RuntimeError::new(format!("unknown file field `.{}`", field))),
+            },
             HeapObj::Str(s) => match field {
                 "len" => Ok(self.heap.make_int(s.chars().count() as i64)),
+                "byte_len" => Ok(self.heap.make_int(s.len() as i64)),
+                "byte_at" => Ok(self.bind_native(obj, "str.byte_at", stdlib::str_byte_at)),
+                "slice" => Ok(self.bind_native(obj, "str.slice", stdlib::str_slice)),
                 "upper" => Ok(self.bind_native(obj, "str.upper", stdlib::str_upper)),
                 "lower" => Ok(self.bind_native(obj, "str.lower", stdlib::str_lower)),
                 "trim" => Ok(self.bind_native(obj, "str.trim", stdlib::str_trim)),
@@ -1505,6 +1537,7 @@ impl Vm {
                 "len" => Ok(self.heap.make_int(xs.len() as i64)),
                 "push" => Ok(self.bind_native(obj, "list.push", stdlib::list_push)),
                 "pop" => Ok(self.bind_native(obj, "list.pop", stdlib::list_pop)),
+                "clear" => Ok(self.bind_native(obj, "list.clear", stdlib::list_clear)),
                 "join" => Ok(self.bind_native(obj, "list.join", stdlib::list_join)),
                 "reverse" => Ok(self.bind_native(obj, "list.reverse", std_extra::list_reverse)),
                 "contains" => {
@@ -1528,6 +1561,7 @@ impl Vm {
                     "keys" => Ok(self.bind_native(obj, "map.keys", stdlib::map_keys)),
                     "values" => Ok(self.bind_native(obj, "map.values", std_extra::map_values)),
                     "has" => Ok(self.bind_native(obj, "map.has", stdlib::map_has)),
+                    "get" => Ok(self.bind_native(obj, "map.get", stdlib::map_get)),
                     "remove" => Ok(self.bind_native(obj, "map.remove", std_extra::map_remove)),
                     _ => Err(RuntimeError::new(format!(
                         "map has no key or method `.{}`",

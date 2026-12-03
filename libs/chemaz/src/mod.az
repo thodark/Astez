@@ -1,0 +1,155 @@
+// chemaz — Computational chemistry, molecular formula parser, acid-base, gas laws & drug-likeness
+
+// Standard atomic weights (g/mol) for common biological & organic/inorganic elements.
+pub fn atomic_weight(symbol: str) -> f64 {
+    if symbol == "H" { return 1.008 }
+    if symbol == "He" { return 4.0026 }
+    if symbol == "Li" { return 6.94 }
+    if symbol == "B" { return 10.81 }
+    if symbol == "C" { return 12.011 }
+    if symbol == "N" { return 14.007 }
+    if symbol == "O" { return 15.999 }
+    if symbol == "F" { return 18.998 }
+    if symbol == "Na" { return 22.990 }
+    if symbol == "Mg" { return 24.305 }
+    if symbol == "Al" { return 26.982 }
+    if symbol == "Si" { return 28.085 }
+    if symbol == "P" { return 30.974 }
+    if symbol == "S" { return 32.06 }
+    if symbol == "Cl" { return 35.45 }
+    if symbol == "K" { return 39.098 }
+    if symbol == "Ca" { return 40.078 }
+    if symbol == "Fe" { return 55.845 }
+    if symbol == "Cu" { return 63.546 }
+    if symbol == "Zn" { return 65.38 }
+    if symbol == "Br" { return 79.904 }
+    if symbol == "Ag" { return 107.868 }
+    if symbol == "I" { return 126.904 }
+    if symbol == "Au" { return 196.967 }
+    if symbol == "Hg" { return 200.592 }
+    if symbol == "Pb" { return 207.2 }
+    0.0
+}
+
+fn is_upper(b: i64) -> bool = b >= 65 and b <= 90
+fn is_lower(b: i64) -> bool = b >= 97 and b <= 122
+fn is_digit(b: i64) -> bool = b >= 48 and b <= 57
+
+// Parses a chemical formula (supports multi-letter symbols and parentheses like "Ca(OH)2") into molar mass (g/mol).
+pub fn molar_mass(formula: str) -> f64 {
+    n := formula.byte_len
+    stack: List<f64> := [0.0]
+    mut idx: i64 := 0
+    while idx < n {
+        b := formula.byte_at(idx)
+        if b == 40 {
+            stack.push(0.0)
+            idx += 1
+        } elif b == 41 {
+            idx += 1
+            mut mult: i64 := 0
+            mut has_num := false
+            while idx < n and is_digit(formula.byte_at(idx)) {
+                has_num = true
+                mult = mult * 10 + (formula.byte_at(idx) - 48)
+                idx += 1
+            }
+            if not has_num { mult = 1 }
+            top := stack.pop()
+            last_i := stack.len - 1
+            stack[last_i] = stack[last_i] + top * float(mult)
+        } elif is_upper(b) {
+            sym_start := idx
+            idx += 1
+            while idx < n and is_lower(formula.byte_at(idx)) {
+                idx += 1
+            }
+            sym := formula.slice(sym_start, idx)
+            mut mult: i64 := 0
+            mut has_num := false
+            while idx < n and is_digit(formula.byte_at(idx)) {
+                has_num = true
+                mult = mult * 10 + (formula.byte_at(idx) - 48)
+                idx += 1
+            }
+            if not has_num { mult = 1 }
+            w := atomic_weight(sym) * float(mult)
+            last_i := stack.len - 1
+            stack[last_i] = stack[last_i] + w
+        } else {
+            idx += 1
+        }
+    }
+    stack[0]
+}
+
+// Counts total atoms of `elem` in `formula` (supports parentheses).
+pub fn atom_count(formula: str, elem: str) -> i64 {
+    n := formula.byte_len
+    stack: List<i64> := [0]
+    mut idx: i64 := 0
+    while idx < n {
+        b := formula.byte_at(idx)
+        if b == 40 {
+            stack.push(0)
+            idx += 1
+        } elif b == 41 {
+            idx += 1
+            mut mult: i64 := 0
+            mut has_num := false
+            while idx < n and is_digit(formula.byte_at(idx)) {
+                has_num = true
+                mult = mult * 10 + (formula.byte_at(idx) - 48)
+                idx += 1
+            }
+            if not has_num { mult = 1 }
+            top := stack.pop()
+            last_i := stack.len - 1
+            stack[last_i] = stack[last_i] + top * mult
+        } elif is_upper(b) {
+            sym_start := idx
+            idx += 1
+            while idx < n and is_lower(formula.byte_at(idx)) {
+                idx += 1
+            }
+            sym := formula.slice(sym_start, idx)
+            mut mult: i64 := 0
+            mut has_num := false
+            while idx < n and is_digit(formula.byte_at(idx)) {
+                has_num = true
+                mult = mult * 10 + (formula.byte_at(idx) - 48)
+                idx += 1
+            }
+            if not has_num { mult = 1 }
+            if sym == elem {
+                last_i := stack.len - 1
+                stack[last_i] = stack[last_i] + mult
+            }
+        } else {
+            idx += 1
+        }
+    }
+    stack[0]
+}
+
+// Ideal gas law P = nRT / V (pressure in atm, R = 0.082057366 L*atm/(mol*K)).
+pub fn ideal_gas_pressure(moles: f64, temp_k: f64, vol_l: f64) -> f64 =
+    (moles * 0.082057366 * temp_k) / vol_l
+
+// pH = -log10([H+])
+pub fn ph_from_h(h_conc: f64) -> f64 = -math.log10(h_conc)
+
+// Henderson-Hasselbalch buffer equation: pH = pKa + log10([A-] / [HA])
+pub fn henderson_hasselbalch(pka: f64, base_conc: f64, acid_conc: f64) -> f64 =
+    pka + math.log10(base_conc / acid_conc)
+
+// Dilution formula C1 * V1 = C2 * V2 -> returns required V1.
+pub fn dilution_vol(c1: f64, c2: f64, v2: f64) -> f64 = (c2 * v2) / c1
+
+// Lipinski's Rule of 5 for oral drug-likeness screening.
+pub fn lipinski_pass(mw: f64, logp: f64, hbd: i64, hba: i64) -> bool =
+    mw <= 500.0 and logp <= 5.0 and hbd <= 5 and hba <= 10
+
+// Arrhenius equation: k = A * exp(-Ea / (R * T)), R = 8.314462618 J/(mol*K).
+pub fn arrhenius_rate(a_factor: f64, ea_j_mol: f64, temp_k: f64) -> f64 =
+    a_factor * math.exp(-ea_j_mol / (8.314462618 * temp_k))

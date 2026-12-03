@@ -1,0 +1,6 @@
+[package]
+name = "cfgaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "INI and .env configuration parser and typed lookup helpers for Astez"

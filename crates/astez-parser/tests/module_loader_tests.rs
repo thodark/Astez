@@ -142,3 +142,51 @@ fn resolves_imports_from_project_src_dir_when_running_tests_in_tests_dir() {
     );
     assert_eq!(loaded.loaded_files.len(), 2);
 }
+
+#[test]
+fn resolves_libraries_from_libs_dir_and_manifest_dependencies() {
+    let dir = temp_project_dir("pkg_deps");
+    // 1. Package inside `libs/bio_demo/src/mod.az` and `libs/bio_demo/src/seq.az`
+    fs::create_dir_all(dir.join("libs").join("bio_demo").join("src")).unwrap();
+    fs::write(
+        dir.join("libs").join("bio_demo").join("src").join("seq.az"),
+        "pub fn gc() -> i64 = 50\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("libs").join("bio_demo").join("src").join("mod.az"),
+        "from bio_demo.seq import gc\npub fn version() -> str = \"0.1.0\"\n",
+    )
+    .unwrap();
+
+    // 2. External dependency declared in `az.toml` `[dependencies]`
+    fs::create_dir_all(dir.join("ext_pkg").join("src")).unwrap();
+    fs::write(
+        dir.join("ext_pkg").join("src").join("mod.az"),
+        "pub fn answer() -> i64 = 42\n",
+    )
+    .unwrap();
+
+    fs::create_dir_all(dir.join("app")).unwrap();
+    fs::write(
+        dir.join("app").join("az.toml"),
+        "[package]\nname = \"app\"\nversion = \"0.1.0\"\nentry = \"main.az\"\n\n[dependencies]\next = \"../ext_pkg\"\n",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app").join("main.az"),
+        "import bio_demo\nfrom bio_demo.seq import gc\nfrom ext import answer\nprint(bio_demo.version())\nprint(gc() + answer())\n",
+    )
+    .unwrap();
+
+    let mut sm = SourceMap::new();
+    let loaded = load_project(&dir.join("app").join("main.az"), &mut sm);
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(
+        loaded.diagnostics.is_empty(),
+        "expected clean library/dependency resolution, got: {:?}",
+        loaded.diagnostics
+    );
+    assert_eq!(loaded.loaded_files.len(), 4);
+}

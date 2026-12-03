@@ -1,0 +1,6 @@
+[package]
+name = "epidemic"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Epidemiology, diagnostic test metrics, Bayesian post-test probability & SIR compartment simulator for Astez"

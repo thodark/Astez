@@ -1,0 +1,20 @@
+from finaz import compound_interest, future_value_annuity, present_value, npv, irr, pmt_loan, cagr, sharpe_ratio, max_drawdown, ema_series
+
+fn test_financial_analytics() {
+    ci := compound_interest(1000.0, 0.10, 1.0, 2.0)
+    assert(ci > 1209.9 and ci < 1210.1, "1000 * 1.1^2 = 1210")
+    assert(present_value(1210.0, 0.10, 2) > 999.9, "PV")
+    assert(future_value_annuity(100.0, 0.0, 5) == 500.0, "0% annuity")
+
+    cfs := [-100.0, 60.0, 60.0]
+    assert(npv(0.0, cfs) == 20.0, "NPV at 0%")
+    r := irr(cfs)
+    assert(r > 0.13 and r < 0.132, "IRR ~13.07%")
+
+    pmt := pmt_loan(12000.0, 0.0, 12)
+    assert(pmt == 1000.0, "0% loan payment")
+    assert(cagr(100.0, 400.0, 2.0) > 0.999 and cagr(100.0, 400.0, 2.0) < 1.001, "CAGR 100%")
+    assert(sharpe_ratio([0.01, 0.02, 0.015, 0.025], 0.0, 252.0) > 10.0, "positive Sharpe")
+    assert(max_drawdown([100.0, 120.0, 90.0, 110.0]) == 0.25, "max drawdown 25%")
+    assert(ema_series([10.0, 20.0], 3).len == 2, "EMA series")
+}

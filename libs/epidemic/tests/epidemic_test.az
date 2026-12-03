@@ -1,0 +1,23 @@
+from epidemic import SirState, sensitivity, specificity, ppv, npv, f1_score, odds_ratio, relative_risk, bayes_post_test_prob, simulate_sir, herd_immunity_threshold, doubling_time
+
+fn test_diagnostic_metrics_and_sir() {
+    assert(sensitivity(90.0, 10.0) == 0.9, "sensitivity")
+    assert(specificity(95.0, 5.0) == 0.95, "specificity")
+    assert(ppv(90.0, 5.0) > 0.94, "ppv")
+    assert(npv(95.0, 10.0) > 0.90, "npv")
+    assert(f1_score(80.0, 20.0, 20.0) == 0.8, "f1")
+    assert(odds_ratio(40.0, 10.0, 20.0, 30.0) == 6.0, "OR")
+    rr := relative_risk(30.0, 100.0, 10.0, 100.0)
+    assert(rr > 2.99 and rr < 3.01, "RR")
+
+    post := bayes_post_test_prob(0.01, 0.99, 0.95)
+    assert(post > 0.16 and post < 0.17, "Bayes rare-disease PPV ~16.6%")
+
+    res := simulate_sir(990.0, 10.0, 0.0, 0.4, 0.1, 0.1, 200)
+    tot := res.s + res.i + res.r
+    assert(tot > 999.9 and tot < 1000.1, "SIR conserves population")
+    assert(res.r > 10.0, "recovered increased")
+
+    assert(herd_immunity_threshold(4.0) == 0.75, "HIT R0=4 -> 75%")
+    assert(doubling_time(0.69314718) > 0.99 and doubling_time(0.69314718) < 1.01, "doubling time")
+}

@@ -94,6 +94,9 @@ impl TypeChecker {
         g.insert("float".into(), any_fn(1, 1, Ty::Float));
         g.insert("parse_int".into(), any_fn(1, 1, Ty::Optional(Box::new(Ty::Int))));
         g.insert("typeof".into(), any_fn(1, 1, Ty::Str));
+        g.insert("ord".into(), any_fn(1, 1, Ty::Int));
+        g.insert("chr".into(), any_fn(1, 1, Ty::Str));
+        g.insert("bytes_to_str".into(), any_fn(1, 1, Ty::Str));
         g.insert("assert".into(), any_fn(1, 2, Ty::Nil));
         g.insert("range".into(), any_fn(1, 2, Ty::Range));
         g.insert("filter".into(), any_fn(2, 2, Ty::List(Box::new(Ty::Any))));
@@ -1201,6 +1204,96 @@ impl TypeChecker {
                     {
                         Ty::Int
                     }
+                    Ty::Str => match field.name.as_str() {
+                        "byte_len" => Ty::Int,
+                        "byte_at" => Ty::Fn {
+                            params: vec![Ty::Int],
+                            min_arity: 1,
+                            ret: Box::new(Ty::Int),
+                        },
+                        "slice" => Ty::Fn {
+                            params: vec![Ty::Int, Ty::Int],
+                            min_arity: 2,
+                            ret: Box::new(Ty::Str),
+                        },
+                        "upper" | "lower" | "trim" => Ty::Fn {
+                            params: Vec::new(),
+                            min_arity: 0,
+                            ret: Box::new(Ty::Str),
+                        },
+                        "starts_with" | "ends_with" | "contains" => Ty::Fn {
+                            params: vec![Ty::Str],
+                            min_arity: 1,
+                            ret: Box::new(Ty::Bool),
+                        },
+                        "split" => Ty::Fn {
+                            params: vec![Ty::Str],
+                            min_arity: 1,
+                            ret: Box::new(Ty::List(Box::new(Ty::Str))),
+                        },
+                        "replace" => Ty::Fn {
+                            params: vec![Ty::Str, Ty::Str],
+                            min_arity: 2,
+                            ret: Box::new(Ty::Str),
+                        },
+                        _ => Ty::Any,
+                    },
+                    Ty::List(inner) => match field.name.as_str() {
+                        "push" => Ty::Fn {
+                            params: vec![*inner],
+                            min_arity: 1,
+                            ret: Box::new(Ty::Void),
+                        },
+                        "pop" => Ty::Fn {
+                            params: Vec::new(),
+                            min_arity: 0,
+                            ret: inner,
+                        },
+                        "clear" | "reverse" => Ty::Fn {
+                            params: Vec::new(),
+                            min_arity: 0,
+                            ret: Box::new(Ty::Void),
+                        },
+                        "slice" => Ty::Fn {
+                            params: vec![Ty::Int, Ty::Int],
+                            min_arity: 2,
+                            ret: Box::new(Ty::List(inner)),
+                        },
+                        "contains" => Ty::Fn {
+                            params: vec![*inner],
+                            min_arity: 1,
+                            ret: Box::new(Ty::Bool),
+                        },
+                        _ => Ty::Any,
+                    },
+                    Ty::Map(k, v) => match field.name.as_str() {
+                        "has" => Ty::Fn {
+                            params: vec![*k],
+                            min_arity: 1,
+                            ret: Box::new(Ty::Bool),
+                        },
+                        "get" => Ty::Fn {
+                            params: vec![*k, *v.clone()],
+                            min_arity: 2,
+                            ret: v,
+                        },
+                        "keys" => Ty::Fn {
+                            params: Vec::new(),
+                            min_arity: 0,
+                            ret: Box::new(Ty::List(k)),
+                        },
+                        "values" => Ty::Fn {
+                            params: Vec::new(),
+                            min_arity: 0,
+                            ret: Box::new(Ty::List(v)),
+                        },
+                        "remove" => Ty::Fn {
+                            params: vec![*k],
+                            min_arity: 1,
+                            ret: Box::new(Ty::Bool),
+                        },
+                        _ => Ty::Any,
+                    },
                     _ => Ty::Any,
                 };
                 if is_opt {

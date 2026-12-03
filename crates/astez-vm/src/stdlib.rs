@@ -1,9 +1,10 @@
-use std::fs;
-use std::io::{self, Write};
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Write};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::concurrency::{ChannelHandle, SendValue};
-use crate::heap::{HeapObj, NativeFunc};
+use crate::heap::{FileReaderHandle, HeapObj, NativeFunc};
 use crate::std_extra;
 use crate::value::Value;
 use crate::vm::{RuntimeError, Vm};
@@ -17,6 +18,9 @@ pub fn register_stdlib(vm: &mut Vm) {
     vm.define_native("parse_int", native_parse_int);
     vm.define_native("float", native_float);
     vm.define_native("typeof", native_typeof);
+    vm.define_native("ord", native_ord);
+    vm.define_native("chr", native_chr);
+    vm.define_native("bytes_to_str", native_bytes_to_str);
     vm.define_native("assert", native_assert);
     vm.define_native("range", native_range);
 
@@ -102,6 +106,34 @@ pub fn register_stdlib(vm: &mut Vm) {
             vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
                 name: "math.max",
                 func: math_max,
+            })),
+        ),
+        (
+            vm.heap.alloc_str("log"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "math.log",
+                func: math_log,
+            })),
+        ),
+        (
+            vm.heap.alloc_str("log2"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "math.log2",
+                func: math_log2,
+            })),
+        ),
+        (
+            vm.heap.alloc_str("log10"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "math.log10",
+                func: math_log10,
+            })),
+        ),
+        (
+            vm.heap.alloc_str("exp"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "math.exp",
+                func: math_exp,
             })),
         ),
     ];
@@ -198,6 +230,13 @@ pub fn register_stdlib(vm: &mut Vm) {
             vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
                 name: "fs.remove",
                 func: std_extra::fs_remove,
+            })),
+        ),
+        (
+            vm.heap.alloc_str("open"),
+            vm.heap.alloc_val(HeapObj::NativeFn(NativeFunc {
+                name: "fs.open",
+                func: fs_open,
             })),
         ),
     ];
@@ -378,6 +417,54 @@ fn native_typeof(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     expect_arity("typeof", args, 1)?;
     let name = vm.heap.type_name(args[0]);
     Ok(vm.heap.alloc_str(name))
+}
+
+fn native_ord(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("ord", args, 1)?;
+    let v = args[0];
+    if let Some(c) = v.as_char() {
+        return Ok(vm.heap.make_int(c as u32 as i64));
+    }
+    if let Some(s) = vm.heap.as_str(v) {
+        let b = s.as_bytes().first().copied().unwrap_or(0) as i64;
+        return Ok(vm.heap.make_int(b));
+    }
+    Err(RuntimeError::new("`ord` expects a char or string"))
+}
+
+fn native_chr(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("chr", args, 1)?;
+    let code = vm
+        .heap
+        .as_int(args[0])
+        .ok_or_else(|| RuntimeError::new("`chr` expects an integer code point"))?;
+    let ch = u32::try_from(code)
+        .ok()
+        .and_then(char::from_u32)
+        .ok_or_else(|| RuntimeError::new(format!("invalid character code {}", code)))?;
+    let mut s = String::with_capacity(4);
+    s.push(ch);
+    Ok(vm.heap.alloc_str(s))
+}
+
+fn native_bytes_to_str(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("bytes_to_str", args, 1)?;
+    let id = args[0]
+        .as_obj()
+        .ok_or_else(|| RuntimeError::new("`bytes_to_str` expects a list of byte integers"))?;
+    let bytes: Vec<u8> = match vm.heap.get(id) {
+        HeapObj::List(xs) => xs
+            .iter()
+            .map(|&v| vm.heap.as_int(v).unwrap_or(0) as u8)
+            .collect(),
+        _ => {
+            return Err(RuntimeError::new(
+                "`bytes_to_str` expects a list of byte integers",
+            ))
+        }
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Ok(vm.heap.alloc_str(text))
 }
 
 fn native_assert(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
@@ -604,6 +691,42 @@ fn math_max(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(Value::float(a.max(b)))
 }
 
+fn math_log(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("math.log", args, 1)?;
+    let x = vm
+        .heap
+        .as_number_f64(args[0])
+        .ok_or_else(|| RuntimeError::new("`math.log` expects a number"))?;
+    Ok(Value::float(x.ln()))
+}
+
+fn math_log2(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("math.log2", args, 1)?;
+    let x = vm
+        .heap
+        .as_number_f64(args[0])
+        .ok_or_else(|| RuntimeError::new("`math.log2` expects a number"))?;
+    Ok(Value::float(x.log2()))
+}
+
+fn math_log10(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("math.log10", args, 1)?;
+    let x = vm
+        .heap
+        .as_number_f64(args[0])
+        .ok_or_else(|| RuntimeError::new("`math.log10` expects a number"))?;
+    Ok(Value::float(x.log10()))
+}
+
+fn math_exp(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("math.exp", args, 1)?;
+    let x = vm
+        .heap
+        .as_number_f64(args[0])
+        .ok_or_else(|| RuntimeError::new("`math.exp` expects a number"))?;
+    Ok(Value::float(x.exp()))
+}
+
 fn time_now(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     expect_arity("time.now", args, 0)?;
     Ok(Value::float(vm.elapsed_secs()))
@@ -729,6 +852,122 @@ fn fs_exists(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     Ok(Value::bool(std::path::Path::new(path).exists()))
 }
 
+fn fs_open(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("fs.open", args, 1)?;
+    let path = vm
+        .heap
+        .as_str(args[0])
+        .ok_or_else(|| RuntimeError::new("`fs.open` expects a string path"))?
+        .to_string();
+    match File::open(&path) {
+        Ok(file) => {
+            let reader = BufReader::with_capacity(64 * 1024, file);
+            let handle = vm
+                .heap
+                .alloc_val(HeapObj::FileReader(FileReaderHandle(Arc::new(Mutex::new(
+                    Some(reader),
+                )))));
+            Ok(vm.heap.alloc_val(HeapObj::ResultOk(handle)))
+        }
+        Err(e) => {
+            let msg = vm.heap.alloc_str(format!("{}: {}", path, e));
+            Ok(vm.heap.alloc_val(HeapObj::ResultErr(msg)))
+        }
+    }
+}
+
+pub fn file_read_line(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("file.read_line", args, 1)?;
+    let id = args[0]
+        .as_obj()
+        .ok_or_else(|| RuntimeError::new("expected File handle"))?;
+    let handle = match vm.heap.get(id) {
+        HeapObj::FileReader(h) => h.clone(),
+        _ => return Err(RuntimeError::new("expected File handle")),
+    };
+    let mut guard = handle
+        .0
+        .lock()
+        .map_err(|_| RuntimeError::new("file handle lock poisoned"))?;
+    let Some(reader) = guard.as_mut() else {
+        return Ok(Value::NIL);
+    };
+    let mut line = String::new();
+    match reader.read_line(&mut line) {
+        Ok(0) => Ok(Value::NIL),
+        Ok(_) => {
+            while line.ends_with('\n') || line.ends_with('\r') {
+                line.pop();
+            }
+            Ok(vm.heap.alloc_str(line))
+        }
+        Err(e) => Err(RuntimeError::new(format!("read_line failed: {}", e))),
+    }
+}
+
+pub fn file_close(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("file.close", args, 1)?;
+    let id = args[0]
+        .as_obj()
+        .ok_or_else(|| RuntimeError::new("expected File handle"))?;
+    let handle = match vm.heap.get(id) {
+        HeapObj::FileReader(h) => h.clone(),
+        _ => return Err(RuntimeError::new("expected File handle")),
+    };
+    if let Ok(mut guard) = handle.0.lock() {
+        *guard = None;
+    }
+    Ok(Value::NIL)
+}
+
+pub fn str_byte_at(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("str.byte_at", args, 2)?;
+    let s = vm
+        .heap
+        .as_str(args[0])
+        .ok_or_else(|| RuntimeError::new("expected string"))?;
+    let raw = vm
+        .heap
+        .as_int(args[1])
+        .ok_or_else(|| RuntimeError::new("`str.byte_at` expects integer index"))?;
+    let bytes = s.as_bytes();
+    let len = bytes.len() as i64;
+    let real = if raw < 0 { len + raw } else { raw };
+    if real < 0 || real >= len {
+        return Err(RuntimeError::new(format!(
+            "byte_at index {} out of bounds (len {})",
+            raw, len
+        )));
+    }
+    Ok(vm.heap.make_int(bytes[real as usize] as i64))
+}
+
+pub fn str_slice(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("str.slice", args, 3)?;
+    let s = vm
+        .heap
+        .as_str(args[0])
+        .ok_or_else(|| RuntimeError::new("expected string"))?;
+    let raw_start = vm
+        .heap
+        .as_int(args[1])
+        .ok_or_else(|| RuntimeError::new("`str.slice` expects integer start"))?;
+    let raw_end = vm
+        .heap
+        .as_int(args[2])
+        .ok_or_else(|| RuntimeError::new("`str.slice` expects integer end"))?;
+    let bytes = s.as_bytes();
+    let len = bytes.len() as i64;
+    let start = raw_start.clamp(0, len) as usize;
+    let end = raw_end.clamp(0, len) as usize;
+    let sub = if end <= start {
+        String::new()
+    } else {
+        String::from_utf8_lossy(&bytes[start..end]).into_owned()
+    };
+    Ok(vm.heap.alloc_str(sub))
+}
+
 // Built-in method dispatchers on Strings, Lists, Maps
 pub fn str_upper(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     expect_arity("str.upper", args, 1)?;
@@ -818,6 +1057,19 @@ pub fn list_pop(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     }
 }
 
+pub fn list_clear(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("list.clear", args, 1)?;
+    let id = args[0]
+        .as_obj()
+        .ok_or_else(|| RuntimeError::new("expected list"))?;
+    if let HeapObj::List(xs) = vm.heap.get_mut(id) {
+        xs.clear();
+        Ok(Value::NIL)
+    } else {
+        Err(RuntimeError::new("expected list"))
+    }
+}
+
 pub fn list_join(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     expect_arity("list.join", args, 2)?;
     let id = args[0]
@@ -857,11 +1109,20 @@ pub fn map_has(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
     let id = args[0]
         .as_obj()
         .ok_or_else(|| RuntimeError::new("expected map"))?;
-    let found = match vm.heap.get(id) {
-        HeapObj::Map(entries) => entries
-            .iter()
-            .any(|&(k, _)| vm.heap.values_equal(k, args[1])),
-        _ => return Err(RuntimeError::new("expected map")),
-    };
+    if !matches!(vm.heap.get(id), HeapObj::Map(_)) {
+        return Err(RuntimeError::new("expected map"));
+    }
+    let found = vm.heap.map_find(id, args[1]).is_some();
     Ok(Value::bool(found))
+}
+
+pub fn map_get(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
+    expect_arity("map.get", args, 3)?;
+    let id = args[0]
+        .as_obj()
+        .ok_or_else(|| RuntimeError::new("expected map"))?;
+    if !matches!(vm.heap.get(id), HeapObj::Map(_)) {
+        return Err(RuntimeError::new("expected map"));
+    }
+    Ok(vm.heap.map_find(id, args[1]).unwrap_or(args[2]))
 }

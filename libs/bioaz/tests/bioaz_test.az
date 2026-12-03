@@ -1,0 +1,93 @@
+// Unit tests for `bioaz` — run with: vyloz test libs/bioaz/tests/bioaz_test.az
+
+import bioaz
+from bioaz.seq import Orf, reverse_complement, transcribe, gc_content, shannon_entropy, melting_temp_tm, translate, find_orfs, hamming_distance
+from bioaz.fastq import FastaRecord, QcSummary, mean_phred_score, count_q_bases, trim_low_quality, parse_fasta_text, stream_fastq_qc
+from bioaz.kmer import encode_kmer, revcomp_kmer, canonical_kmer, decode_kmer, count_kmers_canonical
+from bioaz.align import AlignmentResult, SnpCall, smith_waterman, needleman_wunsch, call_snps, ti_tv_ratio
+from bioaz.clinical import bmi, map_bp, egfr_ckd_epi_2021, qtc_bazett, qtc_fridericia, pk_one_compartment, news2_score, log2_fold_change
+
+fn test_seq_basics_and_translation() {
+    assert(bioaz.version() == "0.1.0", "bioaz version")
+    dna := "ATGGCCATTGTAATGGGCCGCTGAAAGGGTGCCCGATAG"
+    assert(reverse_complement("AAACCCGGT") == "ACCGGGTTT", "reverse complement")
+    assert(transcribe("ATGCT") == "AUGCU", "transcribe")
+    assert(translate(dna) == "MAIVMGR", "NCBI genetic code translation stops at TGA")
+    assert(translate(dna, false) == "MAIVMGR*KGAR*", "full translation with stop markers")
+    assert(gc_content("GCGCAT") > 66.0 and gc_content("GCGCAT") < 67.0, "gc content")
+    assert(shannon_entropy("ACGT") > 1.99 and shannon_entropy("ACGT") < 2.01, "max DNA entropy = 2 bits")
+    assert(melting_temp_tm("ACGTACGT") == 24.0, "Wallace Tm < 14bp")
+    assert(hamming_distance("ACGTAC", "AGGTAT") == 2, "hamming distance")
+}
+
+fn test_six_frame_orfs() {
+    // Forward frame 1 ORF of 6 aa: ATG GCT GCT GCT GCT GCT TAA
+    dna := "AAATGGCTGCTGCTGCTGCTTAA"
+    orfs := find_orfs(dna, 5)
+    assert(orfs.len == 1, "expected 1 ORF")
+    assert(orfs[0].aa_len == 6, "expected 6 aa")
+    assert(orfs[0].protein == "MAAAAA", "expected MAAAAA")
+    assert(orfs[0].strand == 1, "expected + strand")
+}
+
+fn test_kmer_2bit_and_canonical() {
+    code := encode_kmer("ACGTA", 0, 5)
+    assert(code >= 0, "valid 5-mer")
+    assert(decode_kmer(code, 5) == "ACGTA", "decode roundtrip")
+    rc := revcomp_kmer(code, 5)
+    assert(decode_kmer(rc, 5) == "TACGT", "revcomp kmer")
+    assert(canonical_kmer(code, 5) == code, "ACGTA < TACGT")
+
+    counts := count_kmers_canonical("ACGTACGT", 4)
+    // 4-mers: ACGT (canon ACGT), CGTA (canon CGTA), GTAC (canon GTAC), TACG (canon CGTA), ACGT (canon ACGT)
+    assert(counts.len == 3, "3 unique canonical 4-mers")
+    assert(counts[encode_kmer("ACGT", 0, 4)] == 2, "ACGT appears twice")
+    assert(counts[encode_kmer("CGTA", 0, 4)] == 2, "CGTA/TACG canonical pair appears twice")
+}
+
+fn test_alignment_and_snps() {
+    sw := smith_waterman("ACGTACGT", "TTTTACGTACGTAAAA")
+    assert(sw.score == 16, "exact 8bp local match score = 16")
+    assert(sw.matches == 8, "8 matches")
+
+    nw := needleman_wunsch("ACGT", "AGGT")
+    assert(nw == 2, "3 matches - 1 mismatch = 2")
+
+    snps := call_snps("ACGTACGT", "ATGTCCGT")
+    // pos 1: C->T (transition), pos 4: A->C (transversion)
+    assert(snps.len == 2, "2 SNPs")
+    assert(ti_tv_ratio(snps) == 1.0, "1 Ti / 1 Tv = 1.0")
+}
+
+fn test_fasta_fastq_streaming() {
+    fasta := ">gene1\nATGGCC\nATTGTA\n>gene2\nGGGCCC\n"
+    recs := parse_fasta_text(fasta)
+    assert(recs.len == 2, "2 FASTA records")
+    assert(recs[0].id == "gene1" and recs[0].seq == "ATGGCCATTGTA", "multi-line FASTA join")
+
+    assert(mean_phred_score("IIII") == 40.0, "Phred I = Q40")
+    assert(count_q_bases("I#I!", 30) == 2, "2 Q30 bases")
+    assert(trim_low_quality("ACGTAA", "IIII##", 20) == "ACGT", "3' quality trimming")
+
+    tmp := "bioaz_unit_test_tmp.fastq"
+    fq := "@r1\nACGTACGT\n+\nIIIIIIII\n@r2\nTTTTTTTT\n+\n########\n"
+    fs.write_text(tmp, fq)!
+    qc := stream_fastq_qc(tmp, 20.0)!
+    fs.remove(tmp)!
+    assert(qc.total_reads == 2, "2 reads")
+    assert(qc.passed_reads == 1, "1 read passed Q20")
+    assert(qc.q30_bases == 8, "8 Q30 bases")
+}
+
+fn test_clinical_formulas() {
+    assert(bmi(70.0, 1.75) > 22.8 and bmi(70.0, 1.75) < 22.9, "BMI")
+    assert(map_bp(120.0, 80.0) > 93.3 and map_bp(120.0, 80.0) < 93.4, "MAP")
+    egfr := egfr_ckd_epi_2021(1.0, 40.0, true)
+    assert(egfr > 70.0 and egfr < 85.0, "2021 CKD-EPI eGFR")
+    assert(qtc_bazett(400.0, 1.0) == 400.0, "QTc Bazett at 60bpm")
+    assert(qtc_fridericia(400.0, 1.0) == 400.0, "QTc Fridericia at 60bpm")
+    c_half := pk_one_compartment(100.0, 4.0, 4.0)
+    assert(c_half > 49.99 and c_half < 50.01, "1 half-life -> 50%")
+    assert(news2_score(16, 98, false, 120, 75, 37.0, true) == 0, "normal vitals -> NEWS2 = 0")
+    assert(log2_fold_change(7.0, 1.0, 1.0) == 2.0, "log2((7+1)/(1+1)) = 2.0")
+}

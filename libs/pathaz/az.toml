@@ -1,0 +1,6 @@
+[package]
+name = "pathaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Cross-platform path normalization, basename/dirname/extension helpers & URL percent-encoding for Astez"

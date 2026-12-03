@@ -1,0 +1,6 @@
+[package]
+name = "chemaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Computational chemistry, molar mass formula parser, buffers, kinetics & Lipinski rules for Astez"

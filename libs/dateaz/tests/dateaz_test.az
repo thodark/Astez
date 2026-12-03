@@ -1,0 +1,17 @@
+from dateaz import Date, is_leap_year, days_in_month, date_to_epoch_days, epoch_days_to_date, day_of_week, add_days, days_between, format_iso, parse_iso
+
+fn test_calendar_and_iso() {
+    assert(is_leap_year(2024) and not is_leap_year(1900) and is_leap_year(2000), "leap years")
+    assert(days_in_month(2024, 2) == 29 and days_in_month(2025, 2) == 28, "Feb days")
+
+    epoch := Date(1970, 1, 1)
+    assert(date_to_epoch_days(epoch) == 0 and day_of_week(epoch) == 4, "1970-01-01 Thursday")
+
+    d := parse_iso("2026-12-03")!
+    assert(format_iso(d) == "2026-12-03", "format ISO")
+    assert(day_of_week(d) == 4, "2026-12-03 is Thursday")
+
+    next_yr := add_days(Date(2024, 2, 28), 2)
+    assert(format_iso(next_yr) == "2024-03-01", "leap day wrap")
+    assert(days_between(Date(2026, 1, 1), Date(2026, 1, 31)) == 30, "days_between")
+}

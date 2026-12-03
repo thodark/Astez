@@ -1,0 +1,180 @@
+// sortaz — Sorting, binary search, bounds, deduplication & order statistics
+
+pub fn is_sorted_i64(xs: List<i64>) -> bool {
+    if xs.len <= 1 { return true }
+    for i in 1..xs.len {
+        if xs[i] < xs[i - 1] { return false }
+    }
+    true
+}
+
+pub fn quicksort_i64(xs: List<i64>) -> List<i64> {
+    out: List<i64> := []
+    for v in xs { out.push(v) }
+    n := out.len
+    if n <= 1 { return out }
+    stk_lo: List<i64> := [0]
+    stk_hi: List<i64> := [n - 1]
+    while stk_lo.len > 0 {
+        lo := stk_lo.pop()
+        hi := stk_hi.pop()
+        if lo >= hi { continue }
+        pivot := out[(lo + hi) / 2]
+        mut i := lo
+        mut j := hi
+        while i <= j {
+            while out[i] < pivot { i += 1 }
+            while out[j] > pivot { j -= 1 }
+            if i <= j {
+                tmp := out[i]
+                out[i] = out[j]
+                out[j] = tmp
+                i += 1
+                j -= 1
+            }
+        }
+        if lo < j {
+            stk_lo.push(lo)
+            stk_hi.push(j)
+        }
+        if i < hi {
+            stk_lo.push(i)
+            stk_hi.push(hi)
+        }
+    }
+    out
+}
+
+pub fn mergesort_i64(xs: List<i64>) -> List<i64> {
+    n := xs.len
+    out: List<i64> := []
+    aux: List<i64> := []
+    for v in xs {
+        out.push(v)
+        aux.push(v)
+    }
+    if n <= 1 { return out }
+    mut width: i64 := 1
+    while width < n {
+        mut left: i64 := 0
+        while left < n {
+            mut mid := left + width
+            if mid > n { mid = n }
+            mut right := left + 2 * width
+            if right > n { right = n }
+            mut i := left
+            mut j := mid
+            mut k := left
+            while i < mid and j < right {
+                if out[i] <= out[j] {
+                    aux[k] = out[i]
+                    i += 1
+                } else {
+                    aux[k] = out[j]
+                    j += 1
+                }
+                k += 1
+            }
+            while i < mid {
+                aux[k] = out[i]
+                i += 1
+                k += 1
+            }
+            while j < right {
+                aux[k] = out[j]
+                j += 1
+                k += 1
+            }
+            for p in left..right {
+                out[p] = aux[p]
+            }
+            left += 2 * width
+        }
+        width *= 2
+    }
+    out
+}
+
+pub fn quicksort_f64(xs: List<f64>) -> List<f64> {
+    out: List<f64> := []
+    for v in xs { out.push(v) }
+    n := out.len
+    if n <= 1 { return out }
+    stk_lo: List<i64> := [0]
+    stk_hi: List<i64> := [n - 1]
+    while stk_lo.len > 0 {
+        lo := stk_lo.pop()
+        hi := stk_hi.pop()
+        if lo >= hi { continue }
+        pivot := out[(lo + hi) / 2]
+        mut i := lo
+        mut j := hi
+        while i <= j {
+            while out[i] < pivot { i += 1 }
+            while out[j] > pivot { j -= 1 }
+            if i <= j {
+                tmp := out[i]
+                out[i] = out[j]
+                out[j] = tmp
+                i += 1
+                j -= 1
+            }
+        }
+        if lo < j {
+            stk_lo.push(lo)
+            stk_hi.push(j)
+        }
+        if i < hi {
+            stk_lo.push(i)
+            stk_hi.push(hi)
+        }
+    }
+    out
+}
+
+pub fn binary_search_i64(sorted: List<i64>, target: i64) -> i64 {
+    mut lo: i64 := 0
+    mut hi: i64 := sorted.len - 1
+    while lo <= hi {
+        mid := lo + (hi - lo) / 2
+        v := sorted[mid]
+        if v == target { return mid }
+        if v < target { lo = mid + 1 } else { hi = mid - 1 }
+    }
+    -1
+}
+
+pub fn lower_bound_i64(sorted: List<i64>, target: i64) -> i64 {
+    mut lo: i64 := 0
+    mut hi: i64 := sorted.len
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        if sorted[mid] < target { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+pub fn upper_bound_i64(sorted: List<i64>, target: i64) -> i64 {
+    mut lo: i64 := 0
+    mut hi: i64 := sorted.len
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        if sorted[mid] <= target { lo = mid + 1 } else { hi = mid }
+    }
+    lo
+}
+
+pub fn kth_smallest_i64(xs: List<i64>, k: i64) -> i64 {
+    sorted := quicksort_i64(xs)
+    sorted[k]
+}
+
+pub fn dedup_sorted_i64(sorted: List<i64>) -> List<i64> {
+    out: List<i64> := []
+    for i in 0..sorted.len {
+        if i == 0 or sorted[i] != sorted[i - 1] {
+            out.push(sorted[i])
+        }
+    }
+    out
+}

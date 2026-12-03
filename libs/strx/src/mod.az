@@ -1,0 +1,167 @@
+// strx — Extended string manipulation utilities
+
+pub fn repeat_str(s: str, count: i64) -> str {
+    if count <= 0 or s.byte_len == 0 { return "" }
+    buf: List<u8> := []
+    for _ in 0..count {
+        for j in 0..s.byte_len { buf.push(s.byte_at(j)) }
+    }
+    bytes_to_str(buf)
+}
+
+pub fn reverse_str(s: str) -> str {
+    buf: List<u8> := []
+    mut i := s.byte_len - 1
+    while i >= 0 {
+        buf.push(s.byte_at(i))
+        i -= 1
+    }
+    bytes_to_str(buf)
+}
+
+pub fn pad_left(s: str, width: i64, pad_ch: str = " ") -> str {
+    n := s.byte_len
+    if n >= width { return s }
+    pb := if pad_ch.byte_len > 0 { pad_ch.byte_at(0) } else { 32 }
+    buf: List<u8> := []
+    for _ in 0..(width - n) { buf.push(pb) }
+    for j in 0..n { buf.push(s.byte_at(j)) }
+    bytes_to_str(buf)
+}
+
+pub fn pad_right(s: str, width: i64, pad_ch: str = " ") -> str {
+    n := s.byte_len
+    if n >= width { return s }
+    pb := if pad_ch.byte_len > 0 { pad_ch.byte_at(0) } else { 32 }
+    buf: List<u8> := []
+    for j in 0..n { buf.push(s.byte_at(j)) }
+    for _ in 0..(width - n) { buf.push(pb) }
+    bytes_to_str(buf)
+}
+
+pub fn is_ascii_digit(s: str) -> bool {
+    if s.byte_len == 0 { return false }
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        if b < 48 or b > 57 { return false }
+    }
+    true
+}
+
+pub fn is_ascii_alpha(s: str) -> bool {
+    if s.byte_len == 0 { return false }
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        if not ((b >= 65 and b <= 90) or (b >= 97 and b <= 122)) { return false }
+    }
+    true
+}
+
+pub fn is_ascii_alnum(s: str) -> bool {
+    if s.byte_len == 0 { return false }
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        ok := (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57)
+        if not ok { return false }
+    }
+    true
+}
+
+pub fn slugify(s: str) -> str {
+    low := s.lower()
+    buf: List<u8> := []
+    mut last_dash := true
+    for i in 0..low.byte_len {
+        b := low.byte_at(i)
+        if (b >= 97 and b <= 122) or (b >= 48 and b <= 57) {
+            buf.push(b)
+            last_dash = false
+        } elif not last_dash {
+            buf.push(45)
+            last_dash = true
+        }
+    }
+    if buf.len > 0 and buf[buf.len - 1] == 45 {
+        buf.pop()
+    }
+    bytes_to_str(buf)
+}
+
+pub fn camel_to_snake(s: str) -> str {
+    buf: List<u8> := []
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        if b >= 65 and b <= 90 {
+            if i > 0 { buf.push(95) }
+            buf.push(b + 32)
+        } else {
+            buf.push(b)
+        }
+    }
+    bytes_to_str(buf)
+}
+
+pub fn snake_to_camel(s: str) -> str {
+    buf: List<u8> := []
+    mut cap_next := false
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        if b == 95 {
+            cap_next = true
+        } else {
+            if cap_next and b >= 97 and b <= 122 {
+                buf.push(b - 32)
+            } else {
+                buf.push(b)
+            }
+            cap_next = false
+        }
+    }
+    bytes_to_str(buf)
+}
+
+pub fn count_substr(hay: str, needle: str) -> i64 {
+    nh := hay.byte_len
+    nn := needle.byte_len
+    if nn == 0 or nh < nn { return 0 }
+    mut cnt: i64 := 0
+    mut i: i64 := 0
+    while i + nn <= nh {
+        mut match_ok := true
+        for j in 0..nn {
+            if hay.byte_at(i + j) != needle.byte_at(j) {
+                match_ok = false
+                break
+            }
+        }
+        if match_ok {
+            cnt += 1
+            i += nn
+        } else {
+            i += 1
+        }
+    }
+    cnt
+}
+
+pub fn strip_prefix(s: str, pre: str) -> str {
+    if s.starts_with(pre) { return s.slice(pre.byte_len, s.byte_len) }
+    s
+}
+
+pub fn strip_suffix(s: str, suf: str) -> str {
+    if s.ends_with(suf) { return s.slice(0, s.byte_len - suf.byte_len) }
+    s
+}
+
+pub fn join_str(xs: List<str>, sep: str) -> str {
+    buf: List<u8> := []
+    for i in 0..xs.len {
+        if i > 0 {
+            for j in 0..sep.byte_len { buf.push(sep.byte_at(j)) }
+        }
+        item := xs[i]
+        for j in 0..item.byte_len { buf.push(item.byte_at(j)) }
+    }
+    bytes_to_str(buf)
+}

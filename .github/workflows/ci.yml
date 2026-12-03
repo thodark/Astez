@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Run Rust workspace tests
+        run: cargo test --workspace
+
+      - name: Build vyloz CLI (release)
+        run: cargo build --release -p astez-cli
+
+      - name: Verify stdlib, 25-library suite & Native AOT (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          ./target/release/vyloz test examples/stdlib_test.az
+          ./target/release/vyloz test libs
+          ./target/release/vyloz run examples/ecosystem_25_libs_demo.az
+          ./target/release/vyloz build --release examples/ecosystem_25_libs_demo.az -o eco25 && ./eco25
+
+      - name: Verify stdlib, 25-library suite & Native AOT (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\target\release\vyloz.exe test examples/stdlib_test.az
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\release\vyloz.exe test libs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\release\vyloz.exe run examples/ecosystem_25_libs_demo.az
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\release\vyloz.exe build --release examples/ecosystem_25_libs_demo.az -o eco25.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\eco25.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

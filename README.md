@@ -10,11 +10,13 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/thodark/Astez/actions/workflows/ci.yml"><img src="https://github.com/thodark/Astez/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/language-Astez%20(.az)-7c3aed?style=flat-square" alt="Astez" />
-  <img src="https://img.shields.io/badge/CLI-vyloz-2563eb?style=flat-square" alt="CLI vyloz" />
+  <img src="https://img.shields.io/badge/CLI-vyloz%20v0.2.0-2563eb?style=flat-square" alt="CLI vyloz" />
   <img src="https://img.shields.io/badge/rust-100%25%20safe%20(forbid%20unsafe)-orange?style=flat-square" alt="100% Safe Rust" />
   <img src="https://img.shields.io/badge/dependencies-0%20crates-16a34a?style=flat-square" alt="Zero Dependencies" />
-  <img src="https://img.shields.io/badge/tests-52%20passing-10b981?style=flat-square" alt="Tests Passing" />
+  <img src="https://img.shields.io/badge/libraries-25%20official-0ea5e9?style=flat-square" alt="25 Official Libraries" />
+  <img src="https://img.shields.io/badge/tests-87%20passing-10b981?style=flat-square" alt="Tests Passing" />
 </p>
 
 ---
@@ -57,15 +59,16 @@ print("$(ch.recv()) -> $(worker.join())")
 - **Compact `{}` Syntax:** No semicolons required, `x := 10` (immutable by default), `mut x := 0`, `fn square(x) = x * x`, `u -> u.len > 2`, `|>`, `??`, postfix `!` error propagation, `$var` / `$(expr)` interpolation, `type`/`on`, `enum`/`match` with guards.
 - **Gradual Typing & Zero-Friction Ownership (`astez-types`):** Dynamic scripts run immediately; typed functions are statically verified with compile-time `mut self` checks (`E0312`), non-exhaustive `match` warnings (`W0301`), and arena escape prevention (`E0311`) — **no lifetime annotations (`'a`) required**.
 - **Hybrid Memory Management (O(1) Arena + Cycle-Safe GC):** Objects inside `with arena as a { ... }` are bump-allocated and reclaimed deterministically in O(1) on scope exit (zero GC pauses). Objects outside arenas are automatically collected by a **cycle-safe Mark-Sweep GC** (`gc()`).
-- **Multi-File Module System:** `import math_ops as m` and `from vec_ops import Vec2` with `pub` visibility enforcement (`E0151`) and circular-import detection (`E0152`) — working uniformly across the Type Checker, Register VM, and Native AOT compiler.
+- **Multi-File Module & Library Ecosystem:** `import math_ops as m`, `from vec_ops import Vec2`, reusable libraries in `libs/<pkg>/` or `az.toml [dependencies]` (`vyloz new --lib <name>`), `pub` visibility enforcement (`E0151`), and circular-import detection (`E0152`) — working uniformly across the Type Checker, Register VM, and Native AOT compiler.
 - **64-bit NaN-Boxed Register VM (`astez-vm`):** Compact 8-byte `Value` representation (100% safe Rust), O(1) global slot table, immediate instructions (`ADD_IMM`, `SUB_IMM`, `LE_IMM`), and interactive REPL (`vyloz repl`).
-- **Native AOT Compiler + C FFI (`astez-codegen`):** `vyloz build --release` lowers Astez to specialized C11 and compiles via GCC `-O3` into standalone ~60–80 KB binaries supporting unboxed value structs, bump-pointer arenas, typed dynamic `List`s, `Result !`, `??`, `|>`, real Win32/POSIX OS threads (`spawn`/`chan`), and direct `extern "C"` FFI.
-- **Zero-Dependency Production Stdlib:**
+- **Native AOT Compiler + C FFI (`astez-codegen`):** `vyloz build --release` lowers Astez to specialized C11 and compiles via **GCC, Clang, or MSVC `cl.exe`** (auto-detected on Windows) with `-l`/`-L` C library linking (`-O3` / `/O2`, `--native-cpu`) into standalone binaries supporting unboxed value structs, bump-pointer arenas, typed dynamic `List<T>`, native open-addressing `Map<K, V>`, streaming `fs.open` `File` handles, `Result !`, `??`, `|>`, real Win32/POSIX OS threads (`spawn`/`chan`), and direct `extern "C"` FFI.
+- **Zero-Dependency Production Stdlib & First Official Library (`bioaz`):**
   - `json` — RFC-8259 `json.parse` & `json.stringify`
   - `http` — Pure-`std` HTTP/1.1 `http.serve`, `http.serve_once`, `http.get`
   - `os` — `os.args`, `os.env`, `os.cwd`, `os.platform`, `os.exec`
-  - `fs` — `fs.read`, `fs.write`, `fs.exists`, `fs.list_dir`, `fs.mkdir`, `fs.remove`
-  - `math`, `time`, `gc()`, `heap_stats()`, plus rich `str`/`list`/`map` methods
+  - `fs` — `fs.open` (buffered streaming `.read_line()`/`.close()`), `fs.read`, `fs.write`, `fs.exists`, `fs.list_dir`, `fs.mkdir`, `fs.remove`
+  - `math` (`sqrt`, `pow`, `sin`, `cos`, `log`, `log2`, `log10`, `exp`, `abs`, `floor`, `ceil`, `min`, `max`), `time`, `ord`/`chr`/`bytes_to_str`, `gc()`, `heap_stats()`, plus rich `str`/`list`/`map` methods
+  - **`bioaz` + 25 Official Libraries ([libs/README.md](libs/README.md)):** Full reusable ecosystem spanning bioinformatics (`bioaz`), chemistry (`chemaz`), medical imaging (`medimg`), epidemiology (`epidemic`), DSP (`signalaz`), stats/ML/linalg (`statz`, `linalg`, `mlaz`, `numaz`, `randaz`), algorithms & data structures (`sortaz`, `dsaz`, `graphaz`, `textalg`), parsing/text (`csvaz`, `cfgaz`, `strx`, `pathaz`), hashing/codecs/BWT (`hashaz`, `codecaz`, `compressaz`), and date/finance/geo/CLI (`dateaz`, `finaz`, `geoaz`, `termaz`).
 - **Full Developer & IDE Ecosystem:** Built-in formatter (`vyloz fmt`), test runner (`vyloz test`), project scaffolding (`vyloz new` with `az.toml` & `AGENTS.md`), zero-dependency JSON-RPC Language Server (`vyloz lsp`: diagnostics, completion, go-to-definition, symbol hover, formatting, rename), and ready-to-install VS Code / Antigravity IDE extension ([editors/astez-lang-0.1.0.vsix](editors/astez-lang-0.1.0.vsix)).
 
 ---
@@ -81,13 +84,25 @@ print("$(ch.recv()) -> $(worker.join())")
 | 3 Parallel OS Threads × `fib(24)` (`spawn`/`chan`) | 17 ms | **< 1 ms** (`0 ms`) | 78.3 KB |
 | Multi-file project (3 `.az` modules linked) | Instant | Native `-O3` | 73.5 KB |
 
+### Bioinformatics Gene-Decoding Benchmark (`bioaz` vs Python 3.13, Windows x86_64 MSVC `/O2 /arch:AVX2`)
+
+See [examples/bioaz_genome_bench.az](examples/bioaz_genome_bench.az) vs [examples/bioaz_genome_bench.py](examples/bioaz_genome_bench.py) (identical decoded biological outputs verified across all stages):
+
+| Stage | Python 3.13 | Astez Native AOT (`--release --native-cpu`) | Speedup |
+| :--- | :---: | :---: | :---: |
+| 1. Streaming FASTQ QC (10,000 reads, 1.5M bp + `with arena`) | 184.12 ms | **53.37 ms** | **3.5×** |
+| 2. 6-Frame Genome ORF Decoding & Translation (120 kb, 378 ORFs) | 120.76 ms | **6.66 ms** | **18.1×** |
+| 3. Canonical 2-Bit 21-mer Spectrum Counting (119,980 unique) | 49.40 ms | **7.67 ms** | **6.4×** |
+| 4. 100× Smith-Waterman Alignment (3M DP cells) + SNP Ti/Tv | 376.61 ms | **13.79 ms** (4-thread `spawn`: **4.78 ms**) | **27.3×** (4-thread: **78.8×**) |
+| **Total (Stages 1–4)** | **730.88 ms** | **81.49 ms** | **9.0×** |
+
 ---
 
 ## Installation & Quick Start
 
 ### Prerequisites
 - **Rust toolchain** (`rustc` + `cargo`)
-- **GCC / Clang** on `PATH` (only required for `vyloz build` native AOT binaries)
+- **C11 compiler** (`gcc`, `clang`, or **Visual Studio MSVC `cl.exe`** — auto-detected on Windows; only required for `vyloz build` native AOT binaries)
 
 ### Build & Install `vyloz`
 ```bash
@@ -104,21 +119,26 @@ vyloz run examples/hello.az
 vyloz run examples/multi_module/main.az
 vyloz run examples/web_and_json.az
 vyloz run examples/concurrency.az
+vyloz run examples/ecosystem_25_libs_demo.az
 
 # Compile to standalone native -O3 executables
 vyloz build --release examples/native_systems.az -o native_systems
 vyloz build --release examples/multi_module/main.az -o multi_module
 vyloz build --release examples/concurrency.az -o concurrency_native
+vyloz build --release examples/ecosystem_25_libs_demo.az -o eco25
 
 # Test, format, audit native-readiness, or inspect IR/bytecode
 vyloz test examples/stdlib_test.az
+vyloz test libs
+vyloz test libs/bioaz/tests/bioaz_test.az
 vyloz fmt --stdout examples/hello.az
 vyloz check --perf examples/native_systems.az
 vyloz disasm examples/bench_fib.az
 vyloz emit-c examples/native_systems.az
 
-# Scaffold a new project (generates az.toml, src/main.az, tests/, and AGENTS.md)
+# Scaffold a new project or reusable library
 vyloz new my_app
+vyloz new --lib my_lib
 cd my_app && vyloz run
 ```
 
@@ -154,6 +174,7 @@ cd my_app && vyloz run
 ## Documentation
 
 - [Language Specification (`docs/spec.md`)](docs/spec.md)
+- [25 Official Libraries (`libs/README.md`)](libs/README.md)
 - [Changelog (`CHANGELOG.md`)](CHANGELOG.md)
 - [AI Coding Guide (`AGENTS.md`)](AGENTS.md)
 - [Editor Extension Guide (`editors/vscode-astez/README.md`)](editors/vscode-astez/README.md)

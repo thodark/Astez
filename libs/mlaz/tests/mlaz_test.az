@@ -1,0 +1,27 @@
+from mlaz import Logistic1D, sigmoid, relu, leaky_relu, tanh_act, softmax, binary_cross_entropy, mse_loss, cosine_similarity, euclidean_dist, l2_normalize, fit_logistic_1d, predict_logistic_1d, knn_classify_2d, kmeans_1d_centroids
+
+fn test_ml_primitives() {
+    assert(sigmoid(0.0) == 0.5, "sigmoid(0)")
+    assert(relu(-5.0) == 0.0 and relu(3.0) == 3.0, "ReLU")
+    assert(leaky_relu(-10.0, 0.1) == -1.0, "LeakyReLU")
+    assert(tanh_act(0.0) == 0.0, "tanh(0)")
+
+    probs := softmax([1.0, 2.0, 3.0])
+    assert(probs.len == 3 and probs[2] > probs[1] and probs[1] > probs[0], "softmax monotonic")
+    assert(probs[0] + probs[1] + probs[2] > 0.9999, "softmax sums to 1")
+
+    assert(binary_cross_entropy(1.0, 0.99) < 0.02, "BCE")
+    assert(mse_loss([1.0, 3.0], [1.0, 1.0]) == 2.0, "MSE")
+    assert(cosine_similarity([1.0, 0.0], [2.0, 0.0]) > 0.999, "cosine sim = 1")
+    assert(euclidean_dist([0.0, 0.0], [3.0, 4.0]) == 5.0, "euclidean")
+    assert(l2_normalize([3.0, 4.0])[0] > 0.59, "l2 norm")
+
+    model := fit_logistic_1d([-2.0, -1.0, 1.0, 2.0], [0.0, 0.0, 1.0, 1.0], 0.5, 400)
+    assert(predict_logistic_1d(model, -2.0) < 0.1 and predict_logistic_1d(model, 2.0) > 0.9, "logistic separation")
+
+    cls := knn_classify_2d([0.0, 0.1, 10.0, 10.1], [0.0, 0.2, 10.0, 9.9], [0, 0, 1, 1], 9.8, 10.2, 3)
+    assert(cls == 1, "kNN classifies near cluster 1")
+
+    cents := kmeans_1d_centroids([1.0, 2.0, 3.0, 100.0, 101.0, 102.0], 2, 15)
+    assert(cents[0] > 1.9 and cents[0] < 2.1 and cents[1] > 100.9 and cents[1] < 101.1, "1D k-means")
+}

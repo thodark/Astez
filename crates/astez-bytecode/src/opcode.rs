@@ -83,6 +83,14 @@ pub enum OpCode {
     GetVariantField = 55, // ABC: R[A] = variant_field(R[B], C)
     ArenaEnter = 62,      // ABC: push deterministic arena region, R[A] = Arena handle
     ArenaExit = 63,       // ABC: pop arena region & bulk-reclaim all objects in O(1)
+
+    // Register-keyed fallbacks when constant pool index exceeds u8 (>255)
+    GetFieldReg = 64,     // ABC: R[A] = R[B].(str(R[C]))
+    GetOptFieldReg = 65,  // ABC: R[A] = R[B]?.(str(R[C]))
+    SetFieldReg = 66,     // ABC: R[A].(str(R[B])) = R[C]
+    BindMethodReg = 67,   // ABC: bind method R[C] named str(R[B]) onto type R[A]
+    MakeEnumReg = 68,     // ABC: R[A] = enum_variant(str(R[B]), R[A+1..=A+C])
+    MatchVariantReg = 69, // ABC: R[A] = is_variant(R[B], str(R[C]))
 }
 
 impl OpCode {
@@ -153,6 +161,12 @@ impl OpCode {
             61 => Self::UnwrapOrReturn,
             62 => Self::ArenaEnter,
             63 => Self::ArenaExit,
+            64 => Self::GetFieldReg,
+            65 => Self::GetOptFieldReg,
+            66 => Self::SetFieldReg,
+            67 => Self::BindMethodReg,
+            68 => Self::MakeEnumReg,
+            69 => Self::MatchVariantReg,
             _ => return None,
         })
     }
@@ -223,6 +237,12 @@ impl OpCode {
             Self::GetVariantField => "GET_VARIANT_FIELD",
             Self::ArenaEnter => "ARENA_ENTER",
             Self::ArenaExit => "ARENA_EXIT",
+            Self::GetFieldReg => "GET_FIELD_REG",
+            Self::GetOptFieldReg => "GET_OPT_FIELD_REG",
+            Self::SetFieldReg => "SET_FIELD_REG",
+            Self::BindMethodReg => "BIND_METHOD_REG",
+            Self::MakeEnumReg => "MAKE_ENUM_REG",
+            Self::MatchVariantReg => "MATCH_VARIANT_REG",
         }
     }
 }

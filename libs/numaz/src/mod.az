@@ -1,0 +1,152 @@
+// numaz — Numerical methods & discrete number theory
+
+pub fn lerp(a: f64, b: f64, t: f64) -> f64 = a + (b - a) * t
+
+pub fn clamp_f64(v: f64, lo: f64, hi: f64) -> f64 {
+    if v < lo { return lo }
+    if v > hi { return hi }
+    v
+}
+
+pub fn smoothstep(edge0: f64, edge1: f64, x: f64) -> f64 {
+    t := clamp_f64((x - edge0) / (edge1 - edge0), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+// Evaluates polynomial c[0] + c[1]*x + c[2]*x^2 + ... via Horner's method.
+pub fn poly_eval(coeffs: List<f64>, x: f64) -> f64 {
+    mut acc := 0.0
+    mut i := coeffs.len - 1
+    while i >= 0 {
+        acc = acc * x + coeffs[i]
+        i -= 1
+    }
+    acc
+}
+
+pub fn poly_deriv(coeffs: List<f64>) -> List<f64> {
+    out: List<f64> := []
+    for i in 1..coeffs.len {
+        out.push(coeffs[i] * float(i))
+    }
+    out
+}
+
+pub fn trapz(xs: List<f64>, ys: List<f64>) -> f64 {
+    n := if xs.len < ys.len { xs.len } else { ys.len }
+    if n < 2 { return 0.0 }
+    mut area := 0.0
+    for i in 1..n {
+        area += 0.5 * (ys[i - 1] + ys[i]) * (xs[i] - xs[i - 1])
+    }
+    area
+}
+
+pub fn simpson_uniform(ys: List<f64>, dx: f64) -> f64 {
+    n := ys.len
+    if n < 3 or n % 2 == 0 { return 0.0 }
+    mut sum := ys[0] + ys[n - 1]
+    for i in 1..(n - 1) {
+        w := if i % 2 == 1 { 4.0 } else { 2.0 }
+        sum += w * ys[i]
+    }
+    (dx / 3.0) * sum
+}
+
+pub fn linear_interp(xs: List<f64>, ys: List<f64>, xq: f64) -> f64 {
+    n := if xs.len < ys.len { xs.len } else { ys.len }
+    if n == 0 { return 0.0 }
+    if xq <= xs[0] { return ys[0] }
+    if xq >= xs[n - 1] { return ys[n - 1] }
+    for i in 1..n {
+        if xq <= xs[i] {
+            t := (xq - xs[i - 1]) / (xs[i] - xs[i - 1])
+            return lerp(ys[i - 1], ys[i], t)
+        }
+    }
+    ys[n - 1]
+}
+
+pub fn gcd(a: i64, b: i64) -> i64 {
+    mut x := if a < 0 { -a } else { a }
+    mut y := if b < 0 { -b } else { b }
+    while y != 0 {
+        t := x % y
+        x = y
+        y = t
+    }
+    x
+}
+
+pub fn lcm(a: i64, b: i64) -> i64 {
+    if a == 0 or b == 0 { return 0 }
+    (a / gcd(a, b)) * b
+}
+
+pub fn is_prime(n: i64) -> bool {
+    if n < 2 { return false }
+    if n == 2 or n == 3 { return true }
+    if n % 2 == 0 or n % 3 == 0 { return false }
+    mut i: i64 := 5
+    while i * i <= n {
+        if n % i == 0 or n % (i + 2) == 0 { return false }
+        i += 6
+    }
+    true
+}
+
+pub fn sieve_primes(limit: i64) -> List<i64> {
+    primes: List<i64> := []
+    if limit < 2 { return primes }
+    is_p: List<i64> := []
+    for _ in 0..=limit { is_p.push(1) }
+    is_p[0] = 0
+    is_p[1] = 0
+    mut p: i64 := 2
+    while p * p <= limit {
+        if is_p[p] == 1 {
+            mut m := p * p
+            while m <= limit {
+                is_p[m] = 0
+                m += p
+            }
+        }
+        p += 1
+    }
+    for i in 2..=limit {
+        if is_p[i] == 1 { primes.push(i) }
+    }
+    primes
+}
+
+pub fn mod_pow(base: i64, exponent: i64, modulus: i64) -> i64 {
+    if modulus == 1 { return 0 }
+    mut res: i64 := 1
+    mut b := base % modulus
+    mut e := exponent
+    while e > 0 {
+        if (e & 1) == 1 {
+            res = (res * b) % modulus
+        }
+        b = (b * b) % modulus
+        e = e >> 1
+    }
+    res
+}
+
+pub fn factorial(n: i64) -> i64 {
+    mut acc: i64 := 1
+    for i in 2..=n { acc *= i }
+    acc
+}
+
+pub fn n_choose_k(n: i64, k: i64) -> i64 {
+    if k < 0 or k > n { return 0 }
+    mut kk := k
+    if kk > n - kk { kk = n - kk }
+    mut res: i64 := 1
+    for i in 0..kk {
+        res = (res * (n - i)) / (i + 1)
+    }
+    res
+}

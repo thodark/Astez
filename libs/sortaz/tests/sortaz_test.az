@@ -1,0 +1,21 @@
+from sortaz import is_sorted_i64, quicksort_i64, mergesort_i64, quicksort_f64, binary_search_i64, lower_bound_i64, upper_bound_i64, kth_smallest_i64, dedup_sorted_i64
+
+fn test_sorting_and_search() {
+    raw := [9, 3, 7, 1, 5, 3, 8, 2, 4]
+    assert(not is_sorted_i64(raw), "unsorted")
+    qs := quicksort_i64(raw)
+    ms := mergesort_i64(raw)
+    assert(is_sorted_i64(qs) and is_sorted_i64(ms), "sorted")
+    assert(qs[0] == 1 and qs[qs.len - 1] == 9, "min/max sorted")
+    assert(ms[2] == 3 and ms[3] == 3, "mergesort stable duplicates")
+
+    fs := quicksort_f64([3.5, 1.2, 4.8, 0.5])
+    assert(fs[0] == 0.5 and fs[3] == 4.8, "quicksort_f64")
+
+    assert(binary_search_i64(qs, 7) >= 0, "found 7")
+    assert(binary_search_i64(qs, 42) == -1, "42 missing")
+    assert(lower_bound_i64(qs, 3) == 2 and upper_bound_i64(qs, 3) == 4, "bounds for 3")
+    assert(kth_smallest_i64(raw, 0) == 1 and kth_smallest_i64(raw, 4) == 4, "kth smallest")
+    dd := dedup_sorted_i64(qs)
+    assert(dd.len == 8, "dedup removed duplicate 3")
+}

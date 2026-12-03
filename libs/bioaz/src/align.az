@@ -1,0 +1,162 @@
+// bioaz.align — Linear-space Smith-Waterman, Needleman-Wunsch & SNP Transition/Transversion caller
+
+pub type AlignmentResult {
+    pub score: i64
+    pub query_end: i64
+    pub target_end: i64
+    pub matches: i64
+    pub identity_pct: f64
+}
+
+pub type SnpCall {
+    pub pos: i64
+    pub ref_base: i64
+    pub alt_base: i64
+    pub is_transition: bool
+}
+
+// Local alignment using linear-space O(m) Smith-Waterman dynamic programming.
+pub fn smith_waterman(
+    query: str,
+    target: str,
+    match_score: i64 = 2,
+    mismatch: i64 = -1,
+    gap: i64 = -2
+) -> AlignmentResult {
+    n := query.byte_len
+    m := target.byte_len
+    if n == 0 or m == 0 {
+        return AlignmentResult(0, 0, 0, 0, 0.0)
+    }
+
+    prev: List<i64> := []
+    curr: List<i64> := []
+    prev_m: List<i64> := []
+    curr_m: List<i64> := []
+    for _ in 0..=m {
+        prev.push(0)
+        curr.push(0)
+        prev_m.push(0)
+        curr_m.push(0)
+    }
+
+    mut best_score: i64 := 0
+    mut best_i: i64 := 0
+    mut best_j: i64 := 0
+    mut best_matches: i64 := 0
+
+    for i in 1..=n {
+        qb := query.byte_at(i - 1)
+        curr[0] = 0
+        curr_m[0] = 0
+        for j in 1..=m {
+            tb := target.byte_at(j - 1)
+            is_eq := qb == tb
+            sub := if is_eq { match_score } else { mismatch }
+            diag := prev[j - 1] + sub
+            up := prev[j] + gap
+            left := curr[j - 1] + gap
+
+            mut best := 0
+            mut bm := 0
+            if diag > best {
+                best = diag
+                bm = prev_m[j - 1] + (if is_eq { 1 } else { 0 })
+            }
+            if up > best {
+                best = up
+                bm = prev_m[j]
+            }
+            if left > best {
+                best = left
+                bm = curr_m[j - 1]
+            }
+            curr[j] = best
+            curr_m[j] = bm
+            if best > best_score {
+                best_score = best
+                best_i = i
+                best_j = j
+                best_matches = bm
+            }
+        }
+        for j in 0..=m {
+            prev[j] = curr[j]
+            prev_m[j] = curr_m[j]
+        }
+    }
+
+    ident := (float(best_matches) * 100.0) / float(n)
+    AlignmentResult(best_score, best_i, best_j, best_matches, ident)
+}
+
+// Global alignment score using linear-space Needleman-Wunsch dynamic programming.
+pub fn needleman_wunsch(
+    query: str,
+    target: str,
+    match_score: i64 = 1,
+    mismatch: i64 = -1,
+    gap: i64 = -2
+) -> i64 {
+    n := query.byte_len
+    m := target.byte_len
+    prev: List<i64> := []
+    curr: List<i64> := []
+    for j in 0..=m {
+        prev.push(j * gap)
+        curr.push(0)
+    }
+    for i in 1..=n {
+        qb := query.byte_at(i - 1)
+        curr[0] = i * gap
+        for j in 1..=m {
+            tb := target.byte_at(j - 1)
+            sub := if qb == tb { match_score } else { mismatch }
+            diag := prev[j - 1] + sub
+            up := prev[j] + gap
+            left := curr[j - 1] + gap
+            mut best := diag
+            if up > best { best = up }
+            if left > best { best = left }
+            curr[j] = best
+        }
+        for j in 0..=m {
+            prev[j] = curr[j]
+        }
+    }
+    prev[m]
+}
+
+fn is_transition_pair(a: i64, b: i64) -> bool {
+    // Transitions: A<->G (65<->71) or C<->T (67<->84)
+    if (a == 65 and b == 71) or (a == 71 and b == 65) { return true }
+    if (a == 67 and b == 84) or (a == 84 and b == 67) { return true }
+    false
+}
+
+// Calls single-nucleotide variants (SNPs) across aligned `reference` and `sample`.
+pub fn call_snps(reference: str, sample: str) -> List<SnpCall> {
+    lr := reference.byte_len
+    ls := sample.byte_len
+    limit := if lr < ls { lr } else { ls }
+    snps: List<SnpCall> := []
+    for i in 0..limit {
+        rb := reference.byte_at(i)
+        sb := sample.byte_at(i)
+        if rb != sb and rb != 78 and sb != 78 {
+            snps.push(SnpCall(i, rb, sb, is_transition_pair(rb, sb)))
+        }
+    }
+    snps
+}
+
+// Computes the Transition / Transversion (Ti/Tv) ratio from a list of `SnpCall`s.
+pub fn ti_tv_ratio(snps: List<SnpCall>) -> f64 {
+    mut ti: i64 := 0
+    mut tv: i64 := 0
+    for s in snps {
+        if s.is_transition { ti += 1 } else { tv += 1 }
+    }
+    if tv == 0 { return float(ti) }
+    float(ti) / float(tv)
+}

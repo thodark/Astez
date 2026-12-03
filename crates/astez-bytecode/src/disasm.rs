@@ -133,6 +133,9 @@ fn disassemble_proto(proto: &FnProto, globals: &[String], out: &mut String) {
                     .unwrap_or_else(|| "<?>".into());
                 let _ = writeln!(out, "r{}, K[{}], argc={} ; {}", instr.a(), instr.b(), instr.c(), k);
             }
+            OpCode::MakeEnumReg => {
+                let _ = writeln!(out, "r{}, r{}, argc={}", instr.a(), instr.b(), instr.c());
+            }
             OpCode::GetVariantField => {
                 let _ = writeln!(out, "r{}, r{}, field#{}", instr.a(), instr.b(), instr.c());
             }

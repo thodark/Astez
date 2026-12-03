@@ -1,0 +1,6 @@
+[package]
+name = "compressaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Byte RLE compression, Burrows-Wheeler Transform (BWT) & Move-To-Front (MTF) coding for Astez"

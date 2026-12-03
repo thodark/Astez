@@ -17,6 +17,7 @@ pub enum CType {
     OptInt,
     Result(Box<CType>),
     List(Box<CType>),
+    Map(Box<CType>, Box<CType>),
     Ptr(Box<CType>),
     Struct(String),
     StructPtr(String),
@@ -24,6 +25,7 @@ pub enum CType {
     Arena,
     Chan,
     Task,
+    File,
 }
 
 impl CType {
@@ -44,12 +46,24 @@ impl CType {
                 "Arena" => CType::Arena,
                 "Channel" => CType::Chan,
                 "Task" => CType::Task,
+                "File" => CType::File,
                 "List" | "Vec" => {
                     let inner = generics
                         .first()
                         .map(|g| Self::from_ast(g, known_enums))
                         .unwrap_or(CType::I64);
                     CType::List(Box::new(inner))
+                }
+                "Map" | "Dict" => {
+                    let k = generics
+                        .first()
+                        .map(|g| Self::from_ast(g, known_enums))
+                        .unwrap_or(CType::I64);
+                    let v = generics
+                        .get(1)
+                        .map(|g| Self::from_ast(g, known_enums))
+                        .unwrap_or(CType::I64);
+                    CType::Map(Box::new(k), Box::new(v))
                 }
                 "ptr" => {
                     let inner = generics
@@ -78,11 +92,22 @@ impl CType {
         }
     }
 
-    pub fn list_c_name(elem: &CType) -> &'static str {
+    pub fn list_c_name(elem: &CType) -> String {
         match elem {
-            CType::F64 => "AzList_f64",
-            CType::Str => "AzList_str",
-            _ => "AzList_i64",
+            CType::U8 => "AzList_u8".into(),
+            CType::I32 => "AzList_i32".into(),
+            CType::U64 | CType::USize => "AzList_u64".into(),
+            CType::F64 => "AzList_f64".into(),
+            CType::Str => "AzList_str".into(),
+            CType::Struct(name) => format!("AzList_Az_{}", name),
+            _ => "AzList_i64".into(),
+        }
+    }
+
+    pub fn map_c_prefix(&self) -> &'static str {
+        match self {
+            CType::Map(k, _) if matches!(k.as_ref(), CType::Str) => "az_map_str_i64",
+            _ => "az_map_i64_i64",
         }
     }
 
@@ -101,7 +126,14 @@ impl CType {
             CType::Char => "int32_t".into(),
             CType::OptInt => "AzOptInt".into(),
             CType::Result(_) => "AzResult".into(),
-            CType::List(elem) => Self::list_c_name(elem).into(),
+            CType::List(elem) => Self::list_c_name(elem),
+            CType::Map(k, _) => {
+                if matches!(k.as_ref(), CType::Str) {
+                    "AzMap_str_i64".into()
+                } else {
+                    "AzMap_i64_i64".into()
+                }
+            }
             CType::Ptr(inner) => match inner.as_ref() {
                 CType::U8 => "const char*".into(),
                 other => format!("{}*", other.to_c()),
@@ -112,6 +144,7 @@ impl CType {
             CType::Arena => "AzArena".into(),
             CType::Chan => "AzChan*".into(),
             CType::Task => "AzTask".into(),
+            CType::File => "AzFile*".into(),
         }
     }
 

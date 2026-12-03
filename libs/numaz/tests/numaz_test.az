@@ -1,0 +1,22 @@
+from numaz import lerp, clamp_f64, smoothstep, poly_eval, poly_deriv, trapz, simpson_uniform, linear_interp, gcd, lcm, is_prime, sieve_primes, mod_pow, factorial, n_choose_k
+
+fn test_numerical_and_number_theory() {
+    assert(lerp(10.0, 20.0, 0.25) == 12.5, "lerp")
+    assert(clamp_f64(15.0, 0.0, 10.0) == 10.0, "clamp")
+    assert(smoothstep(0.0, 1.0, 0.5) == 0.5, "smoothstep")
+    assert(poly_eval([1.0, 2.0, 3.0], 2.0) == 17.0, "1 + 2*2 + 3*4 = 17")
+    d := poly_deriv([1.0, 2.0, 3.0])
+    assert(d.len == 2 and d[0] == 2.0 and d[1] == 6.0, "derivative 2 + 6x")
+
+    assert(trapz([0.0, 1.0, 2.0], [0.0, 1.0, 2.0]) == 2.0, "integral of x from 0..2 = 2")
+    assert(simpson_uniform([0.0, 1.0, 4.0], 1.0) > 2.666 and simpson_uniform([0.0, 1.0, 4.0], 1.0) < 2.667, "Simpson x^2 0..2 = 8/3")
+    assert(linear_interp([0.0, 10.0], [0.0, 100.0], 3.5) == 35.0, "interp")
+
+    assert(gcd(48, 18) == 6, "gcd")
+    assert(lcm(12, 18) == 36, "lcm")
+    assert(is_prime(97) and not is_prime(91), "is_prime")
+    assert(sieve_primes(30).len == 10, "10 primes <= 30")
+    assert(mod_pow(2, 10, 1000) == 24, "2^10 mod 1000")
+    assert(factorial(6) == 720, "6!")
+    assert(n_choose_k(10, 3) == 120, "10C3")
+}

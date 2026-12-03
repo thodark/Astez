@@ -931,6 +931,7 @@ pub fn map_remove(vm: &mut Vm, args: &[Value]) -> Result<Value, RuntimeError> {
         _ => None,
     };
     if let Some(p) = pos {
+        vm.heap.map_invalidate(id);
         if let HeapObj::Map(entries) = vm.heap.get_mut(id) {
             let (_, v) = entries.remove(p);
             return Ok(v);

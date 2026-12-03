@@ -153,17 +153,18 @@ extern "C" fn puts(s: ptr<u8>) -> i32
 
 ## 3. Built-in Standard Library (Zero External Dependencies)
 
-- **Core:** `print(args...)`, `len(x)`, `str(x)`, `int(x)`, `float(x)`, `parse_int(s) -> i64?`, `typeof(x)`, `assert(cond, msg?)`, `range(start, end)`, `Ok(v)`, `Err(e)`, `gc() -> i64`, `heap_stats() -> (live, reclaimed)`
+- **Core:** `print(args...)`, `len(x)`, `str(x)`, `int(x)`, `float(x)`, `ord(c)`, `chr(n)`, `bytes_to_str(bytes)`, `parse_int(s) -> i64?`, `typeof(x)`, `assert(cond, msg?)`, `range(start, end)`, `Ok(v)`, `Err(e)`, `gc() -> i64`, `heap_stats() -> (live, reclaimed)`
 - **Collections:** `filter(list, pred)`, `map(list, f)`, `each(list, f)`, `reduce(list, init, f)`
-  - `str` methods: `.len`, `.upper()`, `.lower()`, `.trim()`, `.split(sep)`, `.contains(sub)`, `.replace(old, new)`, `.starts_with(pre)`, `.ends_with(suf)`
-  - `list` methods: `.len`, `.push(v)`, `.pop()`, `.join(sep)`, `.reverse()`, `.contains(v)`, `.slice(start, end)`
-  - `map` methods: `.len`, `.keys()`, `.values()`, `.has(k)`, `.remove(k)`
+  - `str` methods: `.len`, `.byte_len`, `.byte_at(i)`, `.slice(start, end)`, `.upper()`, `.lower()`, `.trim()`, `.split(sep)`, `.contains(sub)`, `.replace(old, new)`, `.starts_with(pre)`, `.ends_with(suf)`
+  - `list` methods: `.len`, `.push(v)`, `.pop()`, `.clear()`, `.join(sep)`, `.reverse()`, `.contains(v)`, `.slice(start, end)`
+  - `map` methods: `.len`, `.keys()`, `.values()`, `.has(k)`, `.get(k, default)`, `.remove(k)`
 - **`json`:** `json.parse(text) -> any ! str`, `json.stringify(val) -> str`
 - **`http`:** `http.get(url) -> Map ! str` (returns `#{"status", "body"}`), `http.serve(addr, req -> resp)`, `http.serve_once(addr, req -> resp)` (`req` has `"method"`, `"path"`, `"body"`; `resp` is string or `#{"status", "content_type", "body"}`)
 - **`os`:** `os.args()`, `os.env(key)`, `os.cwd() -> str`, `os.platform()`, `os.exec(cmd, args?) -> Map ! str` (`#{"code", "status", "stdout", "stderr"}`)
-- **`fs`:** `fs.read_text(path)` / `fs.read(path)`, `fs.write_text(path, content)` / `fs.write(path, content)`, `fs.exists(path)`, `fs.list_dir(path)`, `fs.mkdir(path)`, `fs.remove(path)`
-- **`math`:** `math.sqrt`, `math.abs`, `math.pow`, `math.sin`, `math.cos`, `math.floor`, `math.ceil`, `math.min`, `math.max`, `math.pi` / `math.PI`, `math.e` / `math.E`
+- **`fs`:** `fs.open(path) -> File ! str` (`.read_line()`, `.close()`), `fs.read_text(path)` / `fs.read(path)`, `fs.write_text(path, content)` / `fs.write(path, content)`, `fs.exists(path)`, `fs.list_dir(path)`, `fs.mkdir(path)`, `fs.remove(path)`
+- **`math`:** `math.sqrt`, `math.abs`, `math.pow`, `math.sin`, `math.cos`, `math.log`, `math.log2`, `math.log10`, `math.exp`, `math.floor`, `math.ceil`, `math.min`, `math.max`, `math.pi` / `math.PI`, `math.e` / `math.E`
 - **`time`:** `time.now() -> f64`, `time.ms() -> i64` (alias `time.now_ms()`), `time.sleep(ms: i64)`
+- **Libraries & Packages:** Place reusable libraries in `libs/<pkg>/` (`src/mod.az`) or `[dependencies]` in `az.toml`; scaffold with `vyloz new --lib <name>`. Built-in bioinformatics library: `bioaz` (`bioaz.seq`, `bioaz.fastq`, `bioaz.kmer`, `bioaz.align`, `bioaz.clinical`).
 
 ---
 
@@ -173,5 +174,5 @@ extern "C" fn puts(s: ptr<u8>) -> i32
 1. `vyloz check <file.az>` — fast static syntax, gradual type, and ownership check (fix any `E0xxx` diagnostics immediately).
 2. `vyloz run <file.az>` — execute on the Register VM (supports dynamic typing, JSON, HTTP, OS, FS, multi-file imports, multi-threading, GC).
 3. `vyloz test [file_or_dir]` — runs all `fn test_*()` functions.
-4. `vyloz build --release <file.az> -o app.exe` — AOT-compiles to a tiny standalone `-O3` native binary (annotate parameter/return types on functions & structs for full native specialization; supports `i64`/`f64`/`bool`/`str`, `type`/`on`, `enum`/`match`, `with arena`, typed `List`, `Result !`, `??`, `|>`, `spawn`/`chan`, and `extern "C"`).
+4. `vyloz build --release [--native-cpu] [-l <lib>] <file.az> -o app.exe` — AOT-compiles via GCC, Clang, or MSVC `cl.exe` to a tiny standalone native binary (supports `i64`/`u8`/`u32`/`u64`/`f64`/`bool`/`str`, `type`/`on`, `enum`/`match`, `with arena`, typed `List<T>`, `Map<K, V>`, `File` streaming, `Result !`, `??`, `|>`, `spawn`/`chan`, and `extern "C"`).
 5. `vyloz fmt <file.az>` — canonically formats `.az` source.

@@ -1,0 +1,31 @@
+from graphaz import Graph, make_graph, bfs_distances, dfs_order, dijkstra, toposort, has_cycle_directed, kruskal_mst_weight
+
+fn test_graph_algorithms() {
+    mut g := make_graph(5)
+    g.add_edge(0, 1, 2)
+    g.add_edge(0, 2, 10)
+    g.add_edge(1, 2, 3)
+    g.add_edge(2, 3, 1)
+    g.add_edge(1, 4, 7)
+
+    bfs := bfs_distances(g, 0)
+    assert(bfs[0] == 0 and bfs[1] == 1 and bfs[2] == 1 and bfs[3] == 2, "BFS hops")
+    dfs := dfs_order(g, 0)
+    assert(dfs.len == 5 and dfs[0] == 0, "DFS visits all 5")
+    sp := dijkstra(g, 0)
+    assert(sp[2] == 5 and sp[3] == 6 and sp[4] == 9, "Dijkstra shortest paths")
+    assert(not has_cycle_directed(g) and toposort(g).len == 5, "DAG toposort")
+
+    mut cyc := make_graph(3)
+    cyc.add_edge(0, 1, 1)
+    cyc.add_edge(1, 2, 1)
+    cyc.add_edge(2, 0, 1)
+    assert(has_cycle_directed(cyc), "cycle detected")
+
+    mut ug := make_graph(4)
+    ug.add_undirected(0, 1, 1)
+    ug.add_undirected(1, 2, 2)
+    ug.add_undirected(0, 2, 5)
+    ug.add_undirected(2, 3, 3)
+    assert(kruskal_mst_weight(ug) == 6, "MST weight = 1 + 2 + 3 = 6")
+}

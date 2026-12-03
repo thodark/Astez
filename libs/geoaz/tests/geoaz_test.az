@@ -1,0 +1,19 @@
+from geoaz import Pt2, dist2d, cross2d, polygon_area, point_in_polygon, segments_intersect, convex_hull, haversine_km
+
+fn test_geometry_and_geodesy() {
+    assert(dist2d(Pt2(0.0, 0.0), Pt2(3.0, 4.0)) == 5.0, "dist2d")
+    sq := [Pt2(0.0, 0.0), Pt2(4.0, 0.0), Pt2(4.0, 4.0), Pt2(0.0, 4.0)]
+    assert(polygon_area(sq) == 16.0, "square area 16")
+    assert(point_in_polygon(Pt2(2.0, 2.0), sq), "center inside")
+    assert(not point_in_polygon(Pt2(5.0, 2.0), sq), "outside")
+    assert(segments_intersect(Pt2(0.0, 0.0), Pt2(4.0, 4.0), Pt2(0.0, 4.0), Pt2(4.0, 0.0)), "X intersection")
+    assert(not segments_intersect(Pt2(0.0, 0.0), Pt2(1.0, 0.0), Pt2(0.0, 1.0), Pt2(1.0, 1.0)), "parallel")
+
+    pts := [Pt2(0.0, 0.0), Pt2(4.0, 0.0), Pt2(4.0, 4.0), Pt2(0.0, 4.0), Pt2(2.0, 2.0), Pt2(1.5, 1.0)]
+    hull := convex_hull(pts)
+    assert(hull.len == 4 and polygon_area(hull) == 16.0, "convex hull discards interior points")
+
+    // Hanoi (21.0285, 105.8542) to Ho Chi Minh City (10.8231, 106.6297) ~ 1138 km
+    km := haversine_km(21.0285, 105.8542, 10.8231, 106.6297)
+    assert(km > 1100.0 and km < 1200.0, "Hanoi-HCMC haversine distance")
+}

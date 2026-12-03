@@ -1,0 +1,14 @@
+from pathaz import is_abs_path, path_normalize, path_join, path_basename, path_dirname, path_ext, path_stem, url_encode, url_decode
+
+fn test_paths_and_urls() {
+    assert(is_abs_path("C:\\data\\reads.fq") and is_abs_path("/usr/bin"), "abs path")
+    assert(path_normalize("libs/bioaz/../chemaz/./src/mod.az") == "libs/chemaz/src/mod.az", "normalize")
+    assert(path_join("libs/bioaz", "src/seq.az") == "libs/bioaz/src/seq.az", "join")
+    assert(path_basename("/tmp/sample.fastq") == "sample.fastq", "basename")
+    assert(path_dirname("/tmp/sample.fastq") == "/tmp", "dirname")
+    assert(path_ext("sample.fastq") == "fastq" and path_stem("sample.fastq") == "sample", "ext/stem")
+
+    enc := url_encode("gene=BRCA1 & TP53!")
+    assert(enc == "gene%3DBRCA1%20%26%20TP53%21", "url encode")
+    assert(url_decode(enc) == "gene=BRCA1 & TP53!", "url decode")
+}

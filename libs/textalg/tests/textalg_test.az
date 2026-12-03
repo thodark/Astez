@@ -1,0 +1,18 @@
+from textalg import kmp_search, kmp_find_first, levenshtein, lcs_len, jaccard_bigrams, rle_str_encode, rle_str_decode, word_freq
+
+fn test_text_algorithms() {
+    hits := kmp_search("ATGATGCCCATG", "ATG")
+    assert(hits.len == 3 and hits[0] == 0 and hits[1] == 3 and hits[2] == 9, "KMP hits")
+    assert(kmp_find_first("ABCDEF", "DE") == 3, "KMP first")
+
+    assert(levenshtein("kitten", "sitting") == 3, "Levenshtein distance")
+    assert(lcs_len("AGGTAB", "GXTXAYB") == 4, "LCS length = 4 (GTAB)")
+    assert(jaccard_bigrams("night", "nacht") > 0.14 and jaccard_bigrams("night", "nacht") < 0.15 and jaccard_bigrams("abc", "abc") == 1.0, "Jaccard bigrams")
+
+    enc := rle_str_encode("AAAABBBCC")
+    assert(enc == "4A3B2C", "RLE encode")
+    assert(rle_str_decode(enc) == "AAAABBBCC", "RLE decode")
+
+    wf := word_freq("Astez is fast, Astez is safe.")
+    assert(wf["astez"] == 2 and wf["fast"] == 1, "word freq")
+}

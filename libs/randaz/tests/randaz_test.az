@@ -1,0 +1,25 @@
+from randaz import Rng, make_rng, shuffle_i64
+
+fn test_prng_and_distributions() {
+    mut r1 := make_rng(42)
+    mut r2 := make_rng(42)
+    assert(r1.next_u31() == r2.next_u31(), "deterministic seed")
+
+    for _ in 0..50 {
+        v := r1.next_range(10, 20)
+        assert(v >= 10 and v < 20, "range bounds")
+        f := r1.next_f64()
+        assert(f >= 0.0 and f < 1.0, "unit float bounds")
+    }
+
+    g := r1.next_gaussian(100.0, 15.0)
+    assert(g > 0.0 and g < 200.0, "gaussian sample reasonable")
+    e := r1.next_exponential(2.0)
+    assert(e >= 0.0, "exponential non-negative")
+
+    shuf := shuffle_i64([1, 2, 3, 4, 5, 6, 7, 8], 99)
+    assert(shuf.len == 8, "shuffle preserves length")
+    mut sum: i64 := 0
+    for x in shuf { sum += x }
+    assert(sum == 36, "shuffle preserves elements")
+}

@@ -1,0 +1,6 @@
+[package]
+name = "bioaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "High-performance bioinformatics, genomics & clinical medicine library for Astez"

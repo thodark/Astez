@@ -1,0 +1,15 @@
+from cfgaz import CfgEntry, parse_ini, parse_dotenv, cfg_get, cfg_has, parse_bool_str
+
+fn test_ini_and_dotenv() {
+    ini := "# comment\n[database]\nhost = \"127.0.0.1\"\nport = 5432\nssl = true\n"
+    entries := parse_ini(ini)
+    assert(cfg_has(entries, "database", "host"), "has host")
+    assert(cfg_get(entries, "database", "host", "") == "127.0.0.1", "unquoted host")
+    assert(cfg_get(entries, "database", "port", "0") == "5432", "port")
+    assert(parse_bool_str(cfg_get(entries, "database", "ssl", "false"), false), "bool parse")
+
+    env_txt := "export API_KEY='secret123'\nDEBUG=off\n"
+    envs := parse_dotenv(env_txt)
+    assert(cfg_get(envs, "", "API_KEY", "") == "secret123", "dotenv export")
+    assert(not parse_bool_str(cfg_get(envs, "", "DEBUG", "true"), true), "dotenv off -> false")
+}

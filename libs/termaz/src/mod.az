@@ -1,0 +1,101 @@
+// termaz — CLI UX: ANSI colors, progress bars, byte/time formatters & CLI arg helpers
+
+fn wrap_ansi(code: str, text: str) -> str = chr(27) + "[" + code + "m" + text + chr(27) + "[0m"
+
+pub fn ansi_red(s: str) -> str = wrap_ansi("31", s)
+pub fn ansi_green(s: str) -> str = wrap_ansi("32", s)
+pub fn ansi_yellow(s: str) -> str = wrap_ansi("33", s)
+pub fn ansi_cyan(s: str) -> str = wrap_ansi("36", s)
+pub fn ansi_bold(s: str) -> str = wrap_ansi("1", s)
+
+pub fn ansi_strip(s: str) -> str {
+    n := s.byte_len
+    buf: List<u8> := []
+    mut i: i64 := 0
+    while i < n {
+        b := s.byte_at(i)
+        if b == 27 and i + 1 < n and s.byte_at(i + 1) == 91 {
+            i += 2
+            while i < n and s.byte_at(i) != 109 {
+                i += 1
+            }
+            i += 1
+        } else {
+            buf.push(b)
+            i += 1
+        }
+    }
+    bytes_to_str(buf)
+}
+
+pub fn progress_bar(cur: i64, total: i64, width: i64 = 20) -> str {
+    mut ratio := if total > 0 { float(cur) / float(total) } else { 0.0 }
+    if ratio < 0.0 { ratio = 0.0 }
+    if ratio > 1.0 { ratio = 1.0 }
+    filled := math.floor(ratio * float(width) + 0.5)
+    pct := math.floor(ratio * 100.0 + 0.5)
+    buf: List<u8> := [91]
+    for i in 0..width {
+        if i < filled { buf.push(35) } else { buf.push(45) }
+    }
+    buf.push(93)
+    bytes_to_str(buf) + " " + str(pct) + "%"
+}
+
+pub fn format_bytes_human(bytes: i64) -> str {
+    if bytes < 1024 { return str(bytes) + " B" }
+    if bytes < 1048576 {
+        kb10 := (bytes * 10) / 1024
+        return str(kb10 / 10) + "." + str(kb10 % 10) + " KB"
+    }
+    if bytes < 1073741824 {
+        mb10 := (bytes * 10) / 1048576
+        return str(mb10 / 10) + "." + str(mb10 % 10) + " MB"
+    }
+    gb10 := (bytes * 10) / 1073741824
+    str(gb10 / 10) + "." + str(gb10 % 10) + " GB"
+}
+
+pub fn format_duration_ms(ms: i64) -> str {
+    if ms < 1000 { return str(ms) + " ms" }
+    secs := ms / 1000
+    rem_ms := ms % 1000
+    if secs < 60 { return str(secs) + "." + str(rem_ms / 100) + " s" }
+    mins := secs / 60
+    rem_s := secs % 60
+    str(mins) + "m " + str(rem_s) + "s"
+}
+
+pub fn has_flag(args: List<str>, flag: str) -> bool {
+    for a in args {
+        if a == flag { return true }
+    }
+    false
+}
+
+pub fn flag_value(args: List<str>, flag: str, fallback: str = "") -> str {
+    n := args.len
+    for i in 0..n {
+        if args[i] == flag and i + 1 < n {
+            return args[i + 1]
+        }
+        prefix := flag + "="
+        if args[i].starts_with(prefix) {
+            return args[i].slice(prefix.byte_len, args[i].byte_len)
+        }
+    }
+    fallback
+}
+
+pub fn render_box(title: str, body: str) -> str {
+    mut w := title.byte_len
+    if body.byte_len > w { w = body.byte_len }
+    w += 2
+    mut bar := ""
+    for _ in 0..w { bar = bar + "-" }
+    mut tpad := title
+    while tpad.byte_len < w - 2 { tpad = tpad + " " }
+    mut bpad := body
+    while bpad.byte_len < w - 2 { bpad = bpad + " " }
+    "+" + bar + "+\n| " + tpad + " |\n+" + bar + "+\n| " + bpad + " |\n+" + bar + "+"
+}

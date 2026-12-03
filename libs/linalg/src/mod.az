@@ -1,0 +1,180 @@
+// linalg — 3D Vectors (`Vec3`), Flat Dense Matrices (`Matrix`), and Linear System Solver
+
+pub type Vec3 {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+}
+
+on Vec3 {
+    pub fn dot(self, o: Vec3) -> f64 = self.x * o.x + self.y * o.y + self.z * o.z
+
+    pub fn cross(self, o: Vec3) -> Vec3 =
+        Vec3(self.y * o.z - self.z * o.y, self.z * o.x - self.x * o.z, self.x * o.y - self.y * o.x)
+
+    pub fn norm(self) -> f64 = math.sqrt(self.dot(self))
+
+    pub fn normalize(self) -> Vec3 {
+        n := self.norm()
+        if n <= 0.0 { return Vec3(0.0, 0.0, 0.0) }
+        Vec3(self.x / n, self.y / n, self.z / n)
+    }
+
+    pub fn add(self, o: Vec3) -> Vec3 = Vec3(self.x + o.x, self.y + o.y, self.z + o.z)
+    pub fn sub(self, o: Vec3) -> Vec3 = Vec3(self.x - o.x, self.y - o.y, self.z - o.z)
+    pub fn scale_vec(self, k: f64) -> Vec3 = Vec3(self.x * k, self.y * k, self.z * k)
+    pub fn dist(self, o: Vec3) -> f64 = self.sub(o).norm()
+}
+
+pub type Matrix {
+    pub rows: i64
+    pub cols: i64
+    pub data: List<f64>
+}
+
+pub fn mat_zeros(rows: i64, cols: i64) -> Matrix {
+    d: List<f64> := []
+    for _ in 0..(rows * cols) { d.push(0.0) }
+    Matrix(rows, cols, d)
+}
+
+pub fn mat_identity(n: i64) -> Matrix {
+    d: List<f64> := []
+    for r in 0..n {
+        for c in 0..n {
+            if r == c { d.push(1.0) } else { d.push(0.0) }
+        }
+    }
+    Matrix(n, n, d)
+}
+
+pub fn mat_get(m: Matrix, r: i64, c: i64) -> f64 = m.data[r * m.cols + c]
+
+pub fn mat_set(m: Matrix, r: i64, c: i64, val: f64) -> Matrix {
+    out: List<f64> := []
+    for v in m.data { out.push(v) }
+    out[r * m.cols + c] = val
+    Matrix(m.rows, m.cols, out)
+}
+
+pub fn mat_add(a: Matrix, b: Matrix) -> Matrix {
+    out: List<f64> := []
+    for i in 0..a.data.len {
+        out.push(a.data[i] + b.data[i])
+    }
+    Matrix(a.rows, a.cols, out)
+}
+
+pub fn mat_scale(m: Matrix, k: f64) -> Matrix {
+    out: List<f64> := []
+    for v in m.data { out.push(v * k) }
+    Matrix(m.rows, m.cols, out)
+}
+
+pub fn mat_transpose(m: Matrix) -> Matrix {
+    out: List<f64> := []
+    for c in 0..m.cols {
+        for r in 0..m.rows {
+            out.push(m.data[r * m.cols + c])
+        }
+    }
+    Matrix(m.cols, m.rows, out)
+}
+
+pub fn mat_mul(a: Matrix, b: Matrix) -> Matrix {
+    out: List<f64> := []
+    for r in 0..a.rows {
+        for c in 0..b.cols {
+            mut acc := 0.0
+            for k in 0..a.cols {
+                acc += a.data[r * a.cols + k] * b.data[k * b.cols + c]
+            }
+            out.push(acc)
+        }
+    }
+    Matrix(a.rows, b.cols, out)
+}
+
+pub fn mat_vec_mul(m: Matrix, v: List<f64>) -> List<f64> {
+    out: List<f64> := []
+    for r in 0..m.rows {
+        mut acc := 0.0
+        for c in 0..m.cols {
+            acc += m.data[r * m.cols + c] * v[c]
+        }
+        out.push(acc)
+    }
+    out
+}
+
+pub fn mat_trace(m: Matrix) -> f64 {
+    n := if m.rows < m.cols { m.rows } else { m.cols }
+    mut tr := 0.0
+    for i in 0..n { tr += m.data[i * m.cols + i] }
+    tr
+}
+
+pub fn mat_det_3x3(m: Matrix) -> f64 {
+    a := m.data[0]; b := m.data[1]; c := m.data[2]
+    d := m.data[3]; e := m.data[4]; f := m.data[5]
+    g := m.data[6]; h := m.data[7]; k := m.data[8]
+    a * (e * k - f * h) - b * (d * k - f * g) + c * (d * h - e * g)
+}
+
+// Solves A * x = b using Gaussian elimination with partial pivoting.
+pub fn solve_linear_gauss(a: Matrix, b: List<f64>) -> List<f64> ! str {
+    n := a.rows
+    if n != a.cols or b.len != n {
+        return Err("matrix dimensions do not match vector length")
+    }
+    mat: List<f64> := []
+    for v in a.data { mat.push(v) }
+    rhs: List<f64> := []
+    for v in b { rhs.push(v) }
+
+    for col in 0..n {
+        mut pivot := col
+        mut best := math.abs(mat[col * n + col])
+        for r in (col + 1)..n {
+            cand := math.abs(mat[r * n + col])
+            if cand > best {
+                best = cand
+                pivot = r
+            }
+        }
+        if best < 1e-12 {
+            return Err("singular matrix")
+        }
+        if pivot != col {
+            for j in col..n {
+                tmp := mat[col * n + j]
+                mat[col * n + j] = mat[pivot * n + j]
+                mat[pivot * n + j] = tmp
+            }
+            tr := rhs[col]
+            rhs[col] = rhs[pivot]
+            rhs[pivot] = tr
+        }
+        piv_val := mat[col * n + col]
+        for r in (col + 1)..n {
+            factor := mat[r * n + col] / piv_val
+            for j in col..n {
+                mat[r * n + j] = mat[r * n + j] - factor * mat[col * n + j]
+            }
+            rhs[r] = rhs[r] - factor * rhs[col]
+        }
+    }
+
+    sol: List<f64> := []
+    for _ in 0..n { sol.push(0.0) }
+    mut i := n - 1
+    while i >= 0 {
+        mut s := rhs[i]
+        for j in (i + 1)..n {
+            s -= mat[i * n + j] * sol[j]
+        }
+        sol[i] = s / mat[i * n + i]
+        i -= 1
+    }
+    Ok(sol)
+}

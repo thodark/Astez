@@ -1,0 +1,6 @@
+[package]
+name = "mlaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "Machine learning activations, losses, cosine similarity, logistic regression, k-NN & k-means for Astez"

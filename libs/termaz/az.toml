@@ -1,0 +1,6 @@
+[package]
+name = "termaz"
+version = "0.1.0"
+kind = "lib"
+entry = "src/mod.az"
+description = "ANSI terminal styling, progress bars, human byte/duration formatters, boxes & CLI flag helpers for Astez"

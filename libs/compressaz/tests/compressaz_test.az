@@ -1,0 +1,17 @@
+from compressaz import rle_compress, rle_decompress, bwt_transform, bwt_inverse, mtf_encode, mtf_decode
+
+fn test_compression_and_bwt() {
+    raw: List<u8> := [65, 65, 65, 65, 67, 67, 71]
+    comp := rle_compress(raw)
+    assert(comp.len == 6 and comp[0] == 4 and comp[1] == 65, "RLE byte compress")
+    decomp := rle_decompress(comp)
+    assert(decomp.len == 7 and decomp[6] == 71, "RLE byte decompress")
+
+    dna := "BANANA_ACGTACGT"
+    bwt := bwt_transform(dna)
+    assert(bwt.byte_len == dna.byte_len + 1, "BWT length")
+    assert(bwt_inverse(bwt) == dna, "BWT inverse exact roundtrip")
+
+    mtf := mtf_encode(bwt)
+    assert(mtf_decode(mtf) == bwt, "MTF roundtrip")
+}

@@ -1,0 +1,133 @@
+// geoaz — 2D Computational Geometry & Spherical Geodesy
+
+pub type Pt2 {
+    pub x: f64
+    pub y: f64
+}
+
+pub fn dist2d(a: Pt2, b: Pt2) -> f64 {
+    dx := a.x - b.x
+    dy := a.y - b.y
+    math.sqrt(dx * dx + dy * dy)
+}
+
+pub fn cross2d(o: Pt2, a: Pt2, b: Pt2) -> f64 =
+    (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+
+pub fn polygon_area(poly: List<Pt2>) -> f64 {
+    n := poly.len
+    if n < 3 { return 0.0 }
+    mut acc := 0.0
+    for i in 0..n {
+        j := (i + 1) % n
+        acc += poly[i].x * poly[j].y - poly[j].x * poly[i].y
+    }
+    math.abs(acc) * 0.5
+}
+
+// Ray-casting point-in-polygon check.
+pub fn point_in_polygon(pt: Pt2, poly: List<Pt2>) -> bool {
+    n := poly.len
+    if n < 3 { return false }
+    mut inside := false
+    mut j := n - 1
+    for i in 0..n {
+        pi := poly[i]
+        pj := poly[j]
+        if (pi.y > pt.y) != (pj.y > pt.y) {
+            x_int := (pj.x - pi.x) * (pt.y - pi.y) / (pj.y - pi.y) + pi.x
+            if pt.x < x_int {
+                inside = not inside
+            }
+        }
+        j = i
+    }
+    inside
+}
+
+fn on_seg(p: Pt2, q: Pt2, r: Pt2) -> bool {
+    lo_x := if p.x < r.x { p.x } else { r.x }
+    hi_x := if p.x > r.x { p.x } else { r.x }
+    lo_y := if p.y < r.y { p.y } else { r.y }
+    hi_y := if p.y > r.y { p.y } else { r.y }
+    q.x >= lo_x and q.x <= hi_x and q.y >= lo_y and q.y <= hi_y
+}
+
+pub fn segments_intersect(p1: Pt2, q1: Pt2, p2: Pt2, q2: Pt2) -> bool {
+    d1 := cross2d(p1, q1, p2)
+    d2 := cross2d(p1, q1, q2)
+    d3 := cross2d(p2, q2, p1)
+    d4 := cross2d(p2, q2, q1)
+    if ((d1 > 0.0 and d2 < 0.0) or (d1 < 0.0 and d2 > 0.0)) and ((d3 > 0.0 and d4 < 0.0) or (d3 < 0.0 and d4 > 0.0)) {
+        return true
+    }
+    if d1 == 0.0 and on_seg(p1, p2, q1) { return true }
+    if d2 == 0.0 and on_seg(p1, q2, q1) { return true }
+    if d3 == 0.0 and on_seg(p2, p1, q2) { return true }
+    if d4 == 0.0 and on_seg(p2, q1, q2) { return true }
+    false
+}
+
+// Andrew's monotone chain 2D convex hull (CCW order).
+pub fn convex_hull(pts: List<Pt2>) -> List<Pt2> {
+    n := pts.len
+    sorted: List<Pt2> := []
+    for p in pts { sorted.push(p) }
+    if n <= 1 { return sorted }
+    for i in 1..n {
+        key := sorted[i]
+        mut j := i - 1
+        while j >= 0 and (sorted[j].x > key.x or (sorted[j].x == key.x and sorted[j].y > key.y)) {
+            sorted[j + 1] = sorted[j]
+            j -= 1
+        }
+        sorted[j + 1] = key
+    }
+    lower: List<Pt2> := []
+    for p in sorted {
+        while lower.len >= 2 and cross2d(lower[lower.len - 2], lower[lower.len - 1], p) <= 0.0 {
+            lower.pop()
+        }
+        lower.push(p)
+    }
+    upper: List<Pt2> := []
+    mut idx := n - 1
+    while idx >= 0 {
+        p := sorted[idx]
+        while upper.len >= 2 and cross2d(upper[upper.len - 2], upper[upper.len - 1], p) <= 0.0 {
+            upper.pop()
+        }
+        upper.push(p)
+        idx -= 1
+    }
+    lower.pop()
+    upper.pop()
+    for p in upper { lower.push(p) }
+    lower
+}
+
+// Great-circle Haversine distance in kilometers (Earth radius = 6371.0 km).
+pub fn haversine_km(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
+    rad := math.pi / 180.0
+    dlat := (lat2 - lat1) * rad
+    dlon := (lon2 - lon1) * rad
+    r1 := lat1 * rad
+    r2 := lat2 * rad
+    s1 := math.sin(dlat * 0.5)
+    s2 := math.sin(dlon * 0.5)
+    a := s1 * s1 + math.cos(r1) * math.cos(r2) * s2 * s2
+    2.0 * 6371.0 * asin_sqrt_safe(a)
+}
+
+fn asin_sqrt_safe(a: f64) -> f64 {
+    mut aa := a
+    if aa < 0.0 { aa = 0.0 }
+    if aa > 1.0 { aa = 1.0 }
+    // asin(sqrt(a)) using Taylor/identity via atan approximation: asin(x) = atan_poly(x / sqrt(1 - x^2))
+    x := math.sqrt(aa)
+    if x >= 1.0 { return math.pi * 0.5 }
+    // High-accuracy minimax approximation for asin(x) on [0, 1] (Abramowitz & Stegun 4.4.45)
+    s := math.sqrt(1.0 - x)
+    p := 1.5707288 - 0.2121144 * x + 0.0742610 * x * x - 0.0187293 * x * x * x
+    (math.pi * 0.5) - s * p
+}

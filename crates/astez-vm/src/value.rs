@@ -151,6 +151,11 @@ impl Value {
     pub const fn is_truthy(self) -> bool {
         self.0 != TAG_NIL && self.0 != TAG_BOOL && self.0 != TAG_UNINIT
     }
+
+    #[inline(always)]
+    pub const fn raw_bits(self) -> u64 {
+        self.0
+    }
 }
 
 impl fmt::Debug for Value {

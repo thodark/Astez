@@ -1,0 +1,16 @@
+from hashaz import fnv1a_32, fnv1a_64, djb2, adler32, crc32, mix64, hex_u32, BloomFilter, make_bloom
+
+fn test_hashes_and_bloom() {
+    assert(crc32("123456789") == 3421780262, "standard IEEE CRC-32 check")
+    assert(hex_u32(crc32("123456789")) == "cbf43926", "CRC-32 hex")
+    assert(adler32("Wikipedia") == 300286872, "Adler-32 Wikipedia == 0x11E60398")
+    assert(fnv1a_32("astez") != fnv1a_32("bioaz"), "FNV-1a distinct")
+    assert(fnv1a_64("astez") != fnv1a_64("bioaz"), "FNV-1a 64 distinct")
+    assert(djb2("hello") > 0 and mix64(42) != mix64(43), "djb2 & mix64")
+
+    mut bf := make_bloom(512)
+    bf.insert_str("BRCA1")
+    bf.insert_str("TP53")
+    assert(bf.might_contain("BRCA1") and bf.might_contain("TP53"), "Bloom hits inserted")
+    assert(not bf.might_contain("NOT_PRESENT_GENE_XYZ"), "Bloom rejects absent")
+}
