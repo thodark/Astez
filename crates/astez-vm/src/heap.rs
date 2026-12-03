@@ -53,6 +53,7 @@ impl std::fmt::Debug for NativeFunc {
 pub enum HeapObj {
     Str(String),
     BigInt(i64),
+    BigUInt(u64),
     List(Vec<Value>),
     Tuple(Vec<Value>),
     Map(Vec<(Value, Value)>),
@@ -97,17 +98,24 @@ pub enum HeapObj {
 pub enum MapKey {
     Bits(u64),
     Int(i64),
+    UInt(u64),
     Str(String),
 }
 
+#[derive(Debug, Clone)]
+struct HeapSlot {
+    generation: u16,
+    obj: Option<HeapObj>,
+}
+
 /// Deterministic slab-backed heap with free-list recycling, O(1) `with arena` bulk regions,
-/// and an automatic cycle-safe Mark-Sweep collector for long-running dynamic workloads.
+/// generational [`ObjId`] validation, and an automatic cycle-safe Mark-Sweep collector.
 #[derive(Debug, Default)]
 pub struct Heap {
-    objects: Vec<Option<HeapObj>>,
+    slots: Vec<HeapSlot>,
     free_list: Vec<u32>,
     arena_regions: Vec<Vec<ObjId>>,
-    map_indices: HashMap<ObjId, HashMap<MapKey, usize>>,
+    map_indices: HashMap<u32, HashMap<MapKey, usize>>,
     live_count: usize,
     reclaimed_count: usize,
     gc_threshold: usize,
@@ -117,7 +125,7 @@ pub struct Heap {
 impl Heap {
     pub fn new() -> Self {
         Self {
-            objects: Vec::with_capacity(256),
+            slots: Vec::with_capacity(256),
             free_list: Vec::new(),
             arena_regions: Vec::new(),
             map_indices: HashMap::new(),
@@ -148,12 +156,12 @@ impl Heap {
     /// Cycle-safe iterative Mark-Sweep collector over non-arena heap objects.
     /// Returns the number of unreachable objects reclaimed back into `free_list`.
     pub fn collect_garbage(&mut self, root_values: &[Value], root_objs: &[ObjId]) -> usize {
-        let len = self.objects.len();
+        let len = self.slots.len();
         let mut marked = vec![false; len];
         let mut worklist: Vec<ObjId> = Vec::with_capacity(128);
 
         let mark_id = |id: ObjId, marked: &mut [bool], worklist: &mut Vec<ObjId>| {
-            let idx = id.0 as usize;
+            let idx = id.index as usize;
             if idx < marked.len() && !marked[idx] {
                 marked[idx] = true;
                 worklist.push(id);
@@ -177,7 +185,7 @@ impl Heap {
 
         // Iterative trace (no stack overflow on deep graphs or cyclic structures!)
         while let Some(id) = worklist.pop() {
-            let Some(obj) = self.objects.get(id.0 as usize).and_then(|o| o.as_ref()) else {
+            let Some(obj) = self.try_get(id) else {
                 continue;
             };
             match obj {
@@ -251,12 +259,14 @@ impl Heap {
             }
         }
 
-        // Sweep unreachable slots back into the free list
+        // Sweep unreachable slots back into the free list (advancing generation to trap dangling refs)
         let mut freed = 0usize;
         for idx in 0..len {
-            if !marked[idx] && self.objects[idx].is_some() {
-                self.objects[idx] = None;
-                self.map_indices.remove(&ObjId(idx as u32));
+            if !marked[idx] && self.slots[idx].obj.is_some() {
+                self.slots[idx].obj = None;
+                let next_gen = self.slots[idx].generation.wrapping_add(1);
+                self.slots[idx].generation = if next_gen == 0 { 1 } else { next_gen };
+                self.map_indices.remove(&(idx as u32));
                 self.free_list.push(idx as u32);
                 self.live_count = self.live_count.saturating_sub(1);
                 self.reclaimed_count += 1;
@@ -270,13 +280,17 @@ impl Heap {
 
     pub fn alloc(&mut self, obj: HeapObj) -> ObjId {
         self.live_count += 1;
-        if let Some(slot) = self.free_list.pop() {
-            self.objects[slot as usize] = Some(obj);
-            ObjId(slot)
+        if let Some(slot_idx) = self.free_list.pop() {
+            let slot = &mut self.slots[slot_idx as usize];
+            slot.obj = Some(obj);
+            ObjId::new(slot_idx, slot.generation)
         } else {
-            let id = ObjId(self.objects.len() as u32);
-            self.objects.push(Some(obj));
-            id
+            let index = self.slots.len() as u32;
+            self.slots.push(HeapSlot {
+                generation: 1,
+                obj: Some(obj),
+            });
+            ObjId::new(index, 1)
         }
     }
 
@@ -310,11 +324,13 @@ impl Heap {
         };
         let mut freed = 0usize;
         for id in ids {
-            let idx = id.0 as usize;
-            if let Some(slot) = self.objects.get_mut(idx) {
-                if slot.take().is_some() {
-                    self.map_indices.remove(&id);
-                    self.free_list.push(id.0);
+            let idx = id.index as usize;
+            if let Some(slot) = self.slots.get_mut(idx) {
+                if slot.generation == id.generation && slot.obj.take().is_some() {
+                    let next_gen = slot.generation.wrapping_add(1);
+                    slot.generation = if next_gen == 0 { 1 } else { next_gen };
+                    self.map_indices.remove(&id.index);
+                    self.free_list.push(id.index);
                     self.live_count = self.live_count.saturating_sub(1);
                     self.reclaimed_count += 1;
                     freed += 1;
@@ -337,16 +353,37 @@ impl Heap {
     }
 
     #[inline(always)]
+    pub fn make_uint(&mut self, n: u64) -> Value {
+        self.alloc_val(HeapObj::BigUInt(n))
+    }
+
+    #[inline(always)]
+    pub fn try_get(&self, id: ObjId) -> Option<&HeapObj> {
+        let slot = self.slots.get(id.index as usize)?;
+        if slot.generation != id.generation {
+            return None;
+        }
+        slot.obj.as_ref()
+    }
+
+    #[inline(always)]
+    pub fn try_get_mut(&mut self, id: ObjId) -> Option<&mut HeapObj> {
+        let slot = self.slots.get_mut(id.index as usize)?;
+        if slot.generation != id.generation {
+            return None;
+        }
+        slot.obj.as_mut()
+    }
+
+    #[inline(always)]
     pub fn get(&self, id: ObjId) -> &HeapObj {
-        self.objects[id.0 as usize]
-            .as_ref()
+        self.try_get(id)
             .expect("attempted to access reclaimed arena object")
     }
 
     #[inline(always)]
     pub fn get_mut(&mut self, id: ObjId) -> &mut HeapObj {
-        self.objects[id.0 as usize]
-            .as_mut()
+        self.try_get_mut(id)
             .expect("attempted to mutate reclaimed arena object")
     }
 
@@ -356,8 +393,39 @@ impl Heap {
             return Some(i);
         }
         if let Some(id) = v.as_obj() {
-            if let HeapObj::BigInt(i) = self.get(id) {
-                return Some(*i);
+            if let Some(obj) = self.try_get(id) {
+                match obj {
+                    HeapObj::BigInt(i) => return Some(*i),
+                    HeapObj::BigUInt(u) if *u <= i64::MAX as u64 => return Some(*u as i64),
+                    _ => {}
+                }
+            }
+        }
+        None
+    }
+
+    #[inline(always)]
+    pub fn as_uint(&self, v: Value) -> Option<u64> {
+        if let Some(id) = v.as_obj() {
+            if let Some(HeapObj::BigUInt(u)) = self.try_get(id) {
+                return Some(*u);
+            }
+        }
+        None
+    }
+
+    #[inline(always)]
+    pub fn as_i128(&self, v: Value) -> Option<i128> {
+        if let Some(i) = v.as_int() {
+            return Some(i as i128);
+        }
+        if let Some(id) = v.as_obj() {
+            if let Some(obj) = self.try_get(id) {
+                match obj {
+                    HeapObj::BigInt(i) => return Some(*i as i128),
+                    HeapObj::BigUInt(u) => return Some(*u as i128),
+                    _ => {}
+                }
             }
         }
         None
@@ -368,12 +436,12 @@ impl Heap {
         if let Some(f) = v.as_float() {
             return Some(f);
         }
-        self.as_int(v).map(|i| i as f64)
+        self.as_i128(v).map(|i| i as f64)
     }
 
     pub fn as_str(&self, v: Value) -> Option<&str> {
         let id = v.as_obj()?;
-        match self.get(id) {
+        match self.try_get(id)? {
             HeapObj::Str(s) => Some(s.as_str()),
             _ => None,
         }
@@ -384,6 +452,9 @@ impl Heap {
         if let Some(i) = self.as_int(v) {
             return MapKey::Int(i);
         }
+        if let Some(u) = self.as_uint(v) {
+            return MapKey::UInt(u);
+        }
         if let Some(s) = self.as_str(v) {
             return MapKey::Str(s.to_string());
         }
@@ -392,12 +463,12 @@ impl Heap {
 
     /// Looks up a key in a `HeapObj::Map`, building an O(1) hash index automatically for maps > 32 entries.
     pub fn map_find(&mut self, map_id: ObjId, key: Value) -> Option<Value> {
-        let len = match self.get(map_id) {
+        let len = match self.try_get(map_id)? {
             HeapObj::Map(entries) => entries.len(),
             _ => return None,
         };
         if len <= 32 {
-            if let HeapObj::Map(entries) = self.get(map_id) {
+            if let Some(HeapObj::Map(entries)) = self.try_get(map_id) {
                 for &(k, v) in entries {
                     if self.values_equal(k, key) {
                         return Some(v);
@@ -406,18 +477,21 @@ impl Heap {
             }
             return None;
         }
-        if !self.map_indices.contains_key(&map_id) {
+        if !self.map_indices.contains_key(&map_id.index) {
             let mut idx_map = HashMap::with_capacity(len * 2);
-            if let Some(HeapObj::Map(entries)) = self.objects[map_id.0 as usize].as_ref() {
+            if let Some(HeapObj::Map(entries)) = self.try_get(map_id) {
                 for (i, &(k, _)) in entries.iter().enumerate() {
                     idx_map.insert(self.make_map_key(k), i);
                 }
             }
-            self.map_indices.insert(map_id, idx_map);
+            self.map_indices.insert(map_id.index, idx_map);
         }
         let mk = self.make_map_key(key);
-        let pos = self.map_indices.get(&map_id).and_then(|m| m.get(&mk).copied());
-        pos.and_then(|p| match self.get(map_id) {
+        let pos = self
+            .map_indices
+            .get(&map_id.index)
+            .and_then(|m| m.get(&mk).copied());
+        pos.and_then(|p| match self.try_get(map_id)? {
             HeapObj::Map(entries) => entries.get(p).map(|&(_, v)| v),
             _ => None,
         })
@@ -425,13 +499,13 @@ impl Heap {
 
     /// Inserts or updates a key-value pair in a `HeapObj::Map` in O(1) amortized time.
     pub fn map_set(&mut self, map_id: ObjId, key: Value, val: Value) {
-        let len = match self.get(map_id) {
-            HeapObj::Map(entries) => entries.len(),
+        let len = match self.try_get(map_id) {
+            Some(HeapObj::Map(entries)) => entries.len(),
             _ => return,
         };
-        if len < 32 && !self.map_indices.contains_key(&map_id) {
+        if len < 32 && !self.map_indices.contains_key(&map_id.index) {
             let mut found = None;
-            if let HeapObj::Map(entries) = self.get(map_id) {
+            if let Some(HeapObj::Map(entries)) = self.try_get(map_id) {
                 for (i, &(k, _)) in entries.iter().enumerate() {
                     if self.values_equal(k, key) {
                         found = Some(i);
@@ -439,7 +513,7 @@ impl Heap {
                     }
                 }
             }
-            if let HeapObj::Map(entries) = self.get_mut(map_id) {
+            if let Some(HeapObj::Map(entries)) = self.try_get_mut(map_id) {
                 if let Some(pos) = found {
                     entries[pos].1 = val;
                 } else {
@@ -448,37 +522,40 @@ impl Heap {
             }
             return;
         }
-        if !self.map_indices.contains_key(&map_id) {
+        if !self.map_indices.contains_key(&map_id.index) {
             let mut idx_map = HashMap::with_capacity(len * 2 + 8);
-            if let Some(HeapObj::Map(entries)) = self.objects[map_id.0 as usize].as_ref() {
+            if let Some(HeapObj::Map(entries)) = self.try_get(map_id) {
                 for (i, &(k, _)) in entries.iter().enumerate() {
                     idx_map.insert(self.make_map_key(k), i);
                 }
             }
-            self.map_indices.insert(map_id, idx_map);
+            self.map_indices.insert(map_id.index, idx_map);
         }
         let mk = self.make_map_key(key);
-        let existing = self.map_indices.get(&map_id).and_then(|m| m.get(&mk).copied());
+        let existing = self
+            .map_indices
+            .get(&map_id.index)
+            .and_then(|m| m.get(&mk).copied());
         if let Some(pos) = existing {
-            if let HeapObj::Map(entries) = self.get_mut(map_id) {
+            if let Some(HeapObj::Map(entries)) = self.try_get_mut(map_id) {
                 entries[pos].1 = val;
             }
         } else {
-            let new_idx = if let HeapObj::Map(entries) = self.get_mut(map_id) {
+            let new_idx = if let Some(HeapObj::Map(entries)) = self.try_get_mut(map_id) {
                 let idx = entries.len();
                 entries.push((key, val));
                 idx
             } else {
                 return;
             };
-            if let Some(m) = self.map_indices.get_mut(&map_id) {
+            if let Some(m) = self.map_indices.get_mut(&map_id.index) {
                 m.insert(mk, new_idx);
             }
         }
     }
 
     pub fn map_invalidate(&mut self, map_id: ObjId) {
-        self.map_indices.remove(&map_id);
+        self.map_indices.remove(&map_id.index);
     }
 
     pub fn type_name(&self, v: Value) -> String {
@@ -498,9 +575,13 @@ impl Heap {
             return "char".into();
         }
         if let Some(id) = v.as_obj() {
-            return match self.get(id) {
+            let Some(obj) = self.try_get(id) else {
+                return "<reclaimed>".into();
+            };
+            return match obj {
                 HeapObj::Str(_) => "str".into(),
                 HeapObj::BigInt(_) => "int".into(),
+                HeapObj::BigUInt(_) => "u64".into(),
                 HeapObj::List(_) => "list".into(),
                 HeapObj::Tuple(_) => "tuple".into(),
                 HeapObj::Map(_) => "map".into(),
@@ -510,8 +591,8 @@ impl Heap {
                     "fn".into()
                 }
                 HeapObj::TypeDef { name, .. } => format!("type({})", name),
-                HeapObj::Instance { type_id, .. } => match self.get(*type_id) {
-                    HeapObj::TypeDef { name, .. } => name.clone(),
+                HeapObj::Instance { type_id, .. } => match self.try_get(*type_id) {
+                    Some(HeapObj::TypeDef { name, .. }) => name.clone(),
                     _ => "instance".into(),
                 },
                 HeapObj::EnumVariant { tag, .. } => tag.clone(),
@@ -533,16 +614,20 @@ impl Heap {
             }
             return true;
         }
-        if let (Some(ia), Some(ib)) = (self.as_int(a), self.as_int(b)) {
+        if let (Some(ia), Some(ib)) = (self.as_i128(a), self.as_i128(b)) {
             return ia == ib;
         }
         if let (Some(fa), Some(fb)) = (self.as_number_f64(a), self.as_number_f64(b)) {
             return fa == fb;
         }
         if let (Some(ia), Some(ib)) = (a.as_obj(), b.as_obj()) {
-            return match (self.get(ia), self.get(ib)) {
+            let (Some(oa), Some(ob)) = (self.try_get(ia), self.try_get(ib)) else {
+                return false;
+            };
+            return match (oa, ob) {
                 (HeapObj::Str(sa), HeapObj::Str(sb)) => sa == sb,
                 (HeapObj::BigInt(xa), HeapObj::BigInt(xb)) => xa == xb,
+                (HeapObj::BigUInt(xa), HeapObj::BigUInt(xb)) => xa == xb,
                 (HeapObj::List(la), HeapObj::List(lb))
                 | (HeapObj::Tuple(la), HeapObj::Tuple(lb)) => {
                     la.len() == lb.len()
@@ -603,9 +688,13 @@ impl Heap {
             return format!("{}", c);
         }
         if let Some(id) = v.as_obj() {
-            return match self.get(id) {
+            let Some(obj) = self.try_get(id) else {
+                return "<reclaimed>".into();
+            };
+            return match obj {
                 HeapObj::Str(s) => format!("{:?}", s),
                 HeapObj::BigInt(i) => i.to_string(),
+                HeapObj::BigUInt(u) => u.to_string(),
                 HeapObj::List(items) => {
                     let parts: Vec<String> =
                         items.iter().map(|&x| self.format_repr(x)).collect();

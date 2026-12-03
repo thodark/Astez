@@ -169,6 +169,7 @@ impl<'a> Parser<'a> {
             TokenKind::Minus => (BinaryOp::Sub, BP_ADD, BP_ADD + 1),
             TokenKind::Star => (BinaryOp::Mul, BP_MUL, BP_MUL + 1),
             TokenKind::Slash => (BinaryOp::Div, BP_MUL, BP_MUL + 1),
+            TokenKind::KwDiv => (BinaryOp::IntDiv, BP_MUL, BP_MUL + 1),
             TokenKind::Percent => (BinaryOp::Mod, BP_MUL, BP_MUL + 1),
             // Right-associative power: 2 ** 3 ** 2 == 2 ** (3 ** 2)
             TokenKind::StarStar => (BinaryOp::Pow, BP_POW + 1, BP_POW),
@@ -181,6 +182,7 @@ impl<'a> Parser<'a> {
             self.current().kind,
             TokenKind::Ident(_)
                 | TokenKind::IntLit(_)
+                | TokenKind::UIntLit(_)
                 | TokenKind::FloatLit(_)
                 | TokenKind::StringLit(_)
                 | TokenKind::StringStart(_)
@@ -240,6 +242,7 @@ impl<'a> Parser<'a> {
             Some(
                 TokenKind::StringLit(_)
                     | TokenKind::IntLit(_)
+                    | TokenKind::UIntLit(_)
                     | TokenKind::Ident(_)
                     | TokenKind::CharLit(_)
                     | TokenKind::KwTrue
@@ -256,6 +259,13 @@ impl<'a> Parser<'a> {
                 self.bump();
                 Ok(Expr {
                     kind: ExprKind::Literal(Literal::Int(v)),
+                    span: tok.span,
+                })
+            }
+            TokenKind::UIntLit(v) => {
+                self.bump();
+                Ok(Expr {
+                    kind: ExprKind::Literal(Literal::UInt(v)),
                     span: tok.span,
                 })
             }

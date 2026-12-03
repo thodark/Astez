@@ -68,7 +68,7 @@ print("$(ch.recv()) -> $(worker.join())")
   - `os` — `os.args`, `os.env`, `os.cwd`, `os.platform`, `os.exec`
   - `fs` — `fs.open` (buffered streaming `.read_line()`/`.close()`), `fs.read`, `fs.write`, `fs.exists`, `fs.list_dir`, `fs.mkdir`, `fs.remove`
   - `math` (`sqrt`, `pow`, `sin`, `cos`, `log`, `log2`, `log10`, `exp`, `abs`, `floor`, `ceil`, `min`, `max`), `time`, `ord`/`chr`/`bytes_to_str`, `gc()`, `heap_stats()`, plus rich `str`/`list`/`map` methods
-  - **`bioaz` + 25 Official Libraries ([libs/README.md](libs/README.md)):** Full reusable ecosystem spanning bioinformatics (`bioaz`), chemistry (`chemaz`), medical imaging (`medimg`), epidemiology (`epidemic`), DSP (`signalaz`), stats/ML/linalg (`statz`, `linalg`, `mlaz`, `numaz`, `randaz`), algorithms & data structures (`sortaz`, `dsaz`, `graphaz`, `textalg`), parsing/text (`csvaz`, `cfgaz`, `strx`, `pathaz`), hashing/codecs/BWT (`hashaz`, `codecaz`, `compressaz`), and date/finance/geo/CLI (`dateaz`, `finaz`, `geoaz`, `termaz`).
+  - **`bioaz` + 25 Official Libraries ([libs/README.md](libs/README.md)):** Full reusable ecosystem spanning bioinformatics (`bioaz` — with validated `Result !` clinical scoring), chemistry (`chemaz`), medical imaging (`medimg`), epidemiology (`epidemic`), DSP (`signalaz`), stats/ML/linalg (`statz`, `linalg`, `mlaz`, `numaz`, `randaz`), algorithms & data structures (`sortaz`, `dsaz`, `graphaz`, `textalg`), parsing/text (`csvaz`, `cfgaz`, `strx`, `pathaz`), hashing/codecs/BWT (`hashaz`, `codecaz`, `compressaz`), and date/finance/geo/CLI (`dateaz`, `finaz`, `geoaz`, `termaz`), plus the full-featured genomics CLI app **GeneScope** ([apps/genescope/](apps/genescope/)).
 - **Full Developer & IDE Ecosystem:** Built-in formatter (`vyloz fmt`), test runner (`vyloz test`), project scaffolding (`vyloz new` with `az.toml` & `AGENTS.md`), zero-dependency JSON-RPC Language Server (`vyloz lsp`: diagnostics, completion, go-to-definition, symbol hover, formatting, rename), and ready-to-install VS Code / Antigravity IDE extension ([editors/astez-lang-0.1.0.vsix](editors/astez-lang-0.1.0.vsix)).
 
 ---
@@ -84,9 +84,9 @@ print("$(ch.recv()) -> $(worker.join())")
 | 3 Parallel OS Threads × `fib(24)` (`spawn`/`chan`) | 17 ms | **< 1 ms** (`0 ms`) | 78.3 KB |
 | Multi-file project (3 `.az` modules linked) | Instant | Native `-O3` | 73.5 KB |
 
-### Bioinformatics Gene-Decoding Benchmark (`bioaz` vs Python 3.13, Windows x86_64 MSVC `/O2 /arch:AVX2`)
+### Bioinformatics Gene-Decoding Benchmark (`bioaz` vs pure Python 3.13, Windows x86_64 MSVC `/O2 /arch:AVX2`)
 
-See [examples/bioaz_genome_bench.az](examples/bioaz_genome_bench.az) vs [examples/bioaz_genome_bench.py](examples/bioaz_genome_bench.py) (identical decoded biological outputs verified across all stages):
+See [examples/bioaz_genome_bench.az](examples/bioaz_genome_bench.az) vs [examples/bioaz_genome_bench.py](examples/bioaz_genome_bench.py) on a 1.5 Mbp synthetic FASTQ/genome workload (comparing against pure Python 3.13, not C-extension libraries like NumPy or `pysam`; identical decoded biological outputs verified across all stages):
 
 | Stage | Python 3.13 | Astez Native AOT (`--release --native-cpu`) | Speedup |
 | :--- | :---: | :---: | :---: |
@@ -127,10 +127,10 @@ vyloz build --release examples/multi_module/main.az -o multi_module
 vyloz build --release examples/concurrency.az -o concurrency_native
 vyloz build --release examples/ecosystem_25_libs_demo.az -o eco25
 
-# Test, format, audit native-readiness, or inspect IR/bytecode
+# Test on Register VM or verify parity across BOTH Register VM and Native AOT
 vyloz test examples/stdlib_test.az
-vyloz test libs
-vyloz test libs/bioaz/tests/bioaz_test.az
+vyloz test --both libs
+vyloz test --both apps/genescope/tests/genescope_test.az
 vyloz fmt --stdout examples/hello.az
 vyloz check --perf examples/native_systems.az
 vyloz disasm examples/bench_fib.az
@@ -171,8 +171,18 @@ cd my_app && vyloz run
 
 ---
 
-## Documentation
+## Known Limitations & Safety Notes
 
+- **HTTP / TLS:** Built-in `http` (`http.get`, `http.serve`, `http.serve_once`) uses pure-`std` HTTP/1.1 without native TLS/HTTPS. For encrypted endpoints or protected health information (PHI), place services behind a TLS reverse proxy (e.g., Caddy, Nginx, Envoy).
+- **`json.stringify` Backend Support:** `json.stringify` is currently supported on the Register VM (`json.parse` + dynamic `any` maps/lists); calling `json.stringify` in Native AOT emits a compile-time error.
+- **Clinical Disclaimer (`bioaz.clinical`):** Clinical formulas (`news2_score`, `egfr_ckd_epi_2021`, `qtc_bazett`, `bmi`, etc.) validate finite/physiological bounds via `Result !`, but are intended strictly for **research, education, and internal tooling** — not as certified Clinical Decision Support Software (CDSS) for direct patient care.
+
+---
+
+## Documentation & License
+
+- **License:** MIT ([LICENSE](LICENSE))
+- [GeneScope Full-Featured Genomics App (`apps/genescope/`)](apps/genescope/)
 - [Language Specification (`docs/spec.md`)](docs/spec.md)
 - [25 Official Libraries (`libs/README.md`)](libs/README.md)
 - [Changelog (`CHANGELOG.md`)](CHANGELOG.md)

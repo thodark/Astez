@@ -74,7 +74,7 @@ print("dot=$(v1.dot(v2)) fib20=$(fib(20))")
         assert!(run.status.success());
         let stdout = String::from_utf8_lossy(&run.stdout);
         assert!(stdout.contains("hello-from-c-ffi"), "stdout: {}", stdout);
-        assert!(stdout.contains("dot=28 fib20=6765"), "stdout: {}", stdout);
+        assert!(stdout.contains("dot=28.0 fib20=6765"), "stdout: {}", stdout);
     }
 
     #[test]
@@ -237,7 +237,7 @@ print("win32_ok pid=$pid pow=$(math.pow(2.0, 4.0)) ms=$(time.now_ms())")
         assert!(run.status.success());
         let stdout = String::from_utf8_lossy(&run.stdout);
         assert!(stdout.contains("win32_ok pid="), "stdout: {}", stdout);
-        assert!(stdout.contains("pow=16"), "stdout: {}", stdout);
+        assert!(stdout.contains("pow=16.0"), "stdout: {}", stdout);
     }
 
     #[test]
@@ -324,7 +324,7 @@ print("dna=$dna lines=$(sum.lines) total=$(sum.total_len) log2=$(math.log2(8.0))
         );
         let stdout = String::from_utf8_lossy(&run.stdout);
         assert!(
-            stdout.contains("dna=ACGT lines=2 total=8 log2=3"),
+            stdout.contains("dna=ACGT lines=2 total=8 log2=3.0"),
             "stdout: {}",
             stdout
         );
@@ -397,5 +397,48 @@ print("tail_ok")
         );
         let stdout = String::from_utf8_lossy(&run.stdout);
         assert!(stdout.contains("tail_ok"), "stdout: {}", stdout);
+    }
+
+    #[test]
+    fn compiles_and_executes_native_os_args_and_platform() {
+        let src = r#"
+argv := os.args()
+plat := os.platform()
+assert(argv.len >= 3, "argv len")
+print("len=$(argv.len) a1=$(argv[1]) a2=$(argv[2]) plat=$plat")
+"#;
+        let parsed = parse_source(src, FileId(0));
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+
+        let exe_path = std::env::temp_dir().join(format!(
+            "astez_os_args_test_{}.exe",
+            std::process::id()
+        ));
+        let res = build_native(
+            &parsed.program,
+            &BuildOptions {
+                release: true,
+                ..BuildOptions::new(exe_path.clone())
+            },
+        )
+        .expect("os args AOT build failed");
+        assert!(res.diagnostics.is_empty(), "{:?}", res.diagnostics);
+
+        let run = Command::new(&exe_path)
+            .args(["decode", "--min-aa"])
+            .output()
+            .expect("failed to run");
+        let _ = std::fs::remove_file(&exe_path);
+        assert!(
+            run.status.success(),
+            "stderr: {}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&run.stdout);
+        assert!(
+            stdout.contains("len=3 a1=decode a2=--min-aa plat="),
+            "stdout: {}",
+            stdout
+        );
     }
 }

@@ -239,9 +239,9 @@ par_sw := w0.join() + w1.join() + w2.join() + w3.join()
 dt5 := (time.now() - t5) * 1000.0
 
 // Clinical check sample
-egfr := egfr_ckd_epi_2021(1.1, 52.0, false)
-pk := pk_one_compartment(120.0, 6.0, 12.0)
-lfc := log2_fold_change(95.0, 15.0, 1.0)
+egfr := egfr_ckd_epi_2021(1.1, 52.0, false)!
+pk := pk_one_compartment(120.0, 6.0, 12.0)!
+lfc := log2_fold_change(95.0, 15.0, 1.0)!
 
 print("Stage 1 [FASTQ QC 1.5M bp]: reads=$(qc.total_reads) passed=$(qc.passed_reads) gc_bases=$(qc.gc_bases) q30=$(qc.q30_bases) mean_q=$(qc.mean_phred) | $(dt1) ms")
 print("Stage 2 [6-Frame ORFs 120kb]: orfs=$(orfs.len) total_aa=$total_aa longest_aa=$longest_aa gc=$gc_pct H=$entropy | $(dt2) ms")

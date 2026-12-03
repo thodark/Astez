@@ -37,8 +37,10 @@ name = "astez-codegen"
 version = "0.2.0"
 dependencies = [
  "astez-ast",
+ "astez-bytecode",
  "astez-diagnostics",
  "astez-parser",
+ "astez-vm",
 ]
 
 [[package]]

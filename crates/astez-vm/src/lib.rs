@@ -498,4 +498,52 @@ print("$(f_279()) $opt $out")
         let (_, out, _) = eval_and_capture(&src);
         assert_eq!(out, vec!["279 17 117"]);
     }
+
+    #[test]
+    fn traps_smuggled_arena_object_with_generational_obj_id_even_after_slot_reuse() {
+        let src = r#"
+type Node {
+    x: i64
+}
+holder := []
+with arena as a {
+    p := a.alloc(Node, 99)
+    holder.push(p)
+}
+// Overwrite the recycled slab slot with a fresh string allocation
+s := "reallocated_string_slot"
+// Reading .x on dangling arena handle must fail with use-after-free, NOT "unknown string field"
+holder[0].x
+"#;
+        let parsed = parse_source(src, FileId(0));
+        assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+        let compiled = compile_program(&parsed.program);
+        assert!(compiled.diagnostics.is_empty(), "{:?}", compiled.diagnostics);
+        let mut vm = Vm::new();
+        let err = vm
+            .run_module(compiled.module)
+            .expect_err("expected use-after-free error on dangling arena ref");
+        assert!(
+            err.message.contains("use-after-free"),
+            "unexpected error message: {}",
+            err.message
+        );
+    }
+
+    #[test]
+    fn executes_u64_literals_floor_div_and_auto_main() {
+        let src = r#"
+fn main() {
+    max_u := 18446744073709551615
+    h := 0xcbf29ce484222325
+    assert(max_u > 9223372036854775807, "u64 > i64::MAX")
+    assert(max_u > -1, "u64 > -1")
+    assert((max_u ^ max_u) == 0, "u64 xor zero")
+    assert(10 div 3 == 3 and -7 div 2 == -4 and 10.9 div 3.0 == 3, "div floor")
+    print("$(max_u) $(h) $(10 div 3)")
+}
+"#;
+        let (_, out, _) = eval_and_capture(src);
+        assert_eq!(out, vec!["18446744073709551615 14695981039346656037 3"]);
+    }
 }

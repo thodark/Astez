@@ -1,0 +1,106 @@
+// GeneScope QC & K-mer — Streaming FASTQ quality control, 3' base trimming, and canonical 2-bit k-mer spectrum
+
+from bioaz.fastq import FastqRecord, QcSummary, parse_fastq_file, stream_fastq_qc, mean_phred_score, count_q_bases, trim_low_quality
+from bioaz.kmer import count_kmers_batch, decode_kmer
+from bioaz.seq import gc_content
+from decoder import sanitize_dna
+
+pub type KmerRank {
+    pub seq: str
+    pub count: i64
+    pub gc_pct: f64
+}
+
+pub type KmerReport {
+    pub k: i64
+    pub total_kmers: i64
+    pub unique_kmers: i64
+    pub singleton_kmers: i64
+    pub top: List<KmerRank>
+}
+
+pub fn analyze_kmers(raw_seqs: List<str>, k: i64 = 9, top_n: i64 = 12) -> KmerReport {
+    clean_seqs: List<str> := []
+    for s in raw_seqs {
+        c := sanitize_dna(s)
+        if c.byte_len >= k {
+            clean_seqs.push(c)
+        }
+    }
+    counts := count_kmers_batch(clean_seqs, k)
+    keys := counts.keys()
+    mut total: i64 := 0
+    mut unique: i64 := keys.len
+    mut singletons: i64 := 0
+
+    ranks: List<KmerRank> := []
+    for code in keys {
+        cnt := counts.get(code, 0)
+        total += cnt
+        if cnt == 1 { singletons += 1 }
+        // Keep candidate top entries cleanly via insertion bound
+        if ranks.len < top_n or cnt > ranks[ranks.len - 1].count {
+            kstr := decode_kmer(code, k)
+            ranks.push(KmerRank(kstr, cnt, gc_content(kstr)))
+            mut i := ranks.len - 1
+            while i > 0 and ranks[i].count > ranks[i - 1].count {
+                tmp := ranks[i - 1]
+                ranks[i - 1] = ranks[i]
+                ranks[i] = tmp
+                i -= 1
+            }
+            if ranks.len > top_n {
+                ranks.pop()
+            }
+        }
+    }
+
+    KmerReport(k, total, unique, singletons, ranks)
+}
+
+pub fn trim_fastq_file(in_path: str, out_path: str, min_q: i64 = 20, min_len: i64 = 30) -> QcSummary ! str {
+    recs := parse_fastq_file(in_path)!
+    mut out_txt := ""
+    mut kept: i64 := 0
+    mut total_bases: i64 := 0
+    mut gc_bases: i64 := 0
+    mut q20_bases: i64 := 0
+    mut q30_bases: i64 := 0
+    mut phred_sum: i64 := 0
+
+    for r in recs {
+        trimmed_seq := trim_low_quality(r.seq, r.qual, min_q)
+        tlen := trimmed_seq.byte_len
+        if tlen < min_len {
+            continue
+        }
+        trimmed_qual := r.qual.slice(0, tlen)
+        mean_q := mean_phred_score(trimmed_qual)
+        if mean_q < float(min_q) {
+            continue
+        }
+
+        kept += 1
+        total_bases += tlen
+        q20_bases += count_q_bases(trimmed_qual, 20)
+        q30_bases += count_q_bases(trimmed_qual, 30)
+        phred_sum += math.floor(mean_q * float(tlen) + 0.5)
+
+        for i in 0..tlen {
+            b := trimmed_seq.byte_at(i)
+            if b == 67 or b == 71 or b == 99 or b == 103 {
+                gc_bases += 1
+            }
+        }
+
+        out_txt = out_txt + "@" + r.id + "\n" + trimmed_seq + "\n+\n" + trimmed_qual + "\n"
+    }
+
+    if out_path.byte_len > 0 {
+        fs.write(out_path, out_txt)!
+    }
+
+    mean_p := if total_bases > 0 { float(phred_sum) / float(total_bases) } else { 0.0 }
+    gc_pct := if total_bases > 0 { (float(gc_bases) * 100.0) / float(total_bases) } else { 0.0 }
+    Ok(QcSummary(recs.len, kept, total_bases, gc_bases, q20_bases, q30_bases, mean_p, gc_pct))
+}

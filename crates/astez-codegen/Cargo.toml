@@ -9,7 +9,9 @@ astez-diagnostics = { path = "../astez-diagnostics" }
 astez-ast = { path = "../astez-ast" }
 
 [dev-dependencies]
+astez-bytecode = { path = "../astez-bytecode" }
 astez-parser = { path = "../astez-parser" }
+astez-vm = { path = "../astez-vm" }
 
 [lints]
 workspace = true

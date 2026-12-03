@@ -13,6 +13,7 @@ pub enum SendValue {
     Nil,
     Bool(bool),
     Int(i64),
+    UInt(u64),
     Float(f64),
     Char(char),
     Str(String),
@@ -173,9 +174,13 @@ impl SendValue {
         let Some(id) = val.as_obj() else {
             return Ok(SendValue::Nil);
         };
-        match heap.get(id) {
+        let obj = heap
+            .try_get(id)
+            .ok_or_else(|| RuntimeError::new("use-after-free: arena object was reclaimed on scope exit"))?;
+        match obj {
             HeapObj::Str(s) => Ok(SendValue::Str(s.clone())),
             HeapObj::BigInt(i) => Ok(SendValue::Int(*i)),
+            HeapObj::BigUInt(u) => Ok(SendValue::UInt(*u)),
             HeapObj::List(xs) => {
                 let mut out = Vec::with_capacity(xs.len());
                 for &x in xs {
@@ -259,6 +264,7 @@ impl SendValue {
             SendValue::Nil => Value::NIL,
             SendValue::Bool(b) => Value::bool(b),
             SendValue::Int(i) => heap.make_int(i),
+            SendValue::UInt(u) => heap.make_uint(u),
             SendValue::Float(f) => Value::float(f),
             SendValue::Char(c) => Value::char(c),
             SendValue::Str(s) => heap.alloc_str(s),

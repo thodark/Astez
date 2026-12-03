@@ -1,0 +1,76 @@
+from bioaz.fastq import parse_fasta_text, QcSummary
+from decoder import sanitize_dna, analyze_gene, analyze_protein, scan_motifs, codon_usage
+from variants import compare_gene, variants_to_csv
+from qc_kmer import analyze_kmers
+from report import build_html_report, build_json_report, genes_to_csv, fmt2
+
+fn test_sanitize_and_decode_gene() {
+    raw := "  gccacc atg gtg cat ctg act cct gag gag taa  \n"
+    clean := sanitize_dna(raw)
+    assert(clean == "GCCACCATGGTGCATCTGACTCCTGAGGAGTAA", "sanitize")
+
+    g := analyze_gene("HBB_MINI", clean, 5, "")
+    assert(g.length == 33, "len")
+    assert(g.orfs.len >= 1, "orf found")
+    assert(g.primary_orf.protein == "MVHLTPEE", "translated peptide")
+    assert(g.motifs.len >= 1, "Kozak motif")
+    assert(g.protein_profile.aa_len == 8, "8 aa excluding stop")
+    assert(g.protein_profile.mw_da > 900.0 and g.protein_profile.mw_da < 1000.0, "mw range")
+}
+
+fn test_clinical_variant_classification() {
+    // HBB-like CDS with Sickle missense (GAG>GTG), silent Leu (CTG>CTA), nonsense stop (CAG>TAG)
+    ref_seq := "ATGGTGCATCTGACTCCTGAGGAGAAGTCTCAGTAA"
+    mut_seq := "ATGGTGCATCTAACTCCTGTGGAGAAGTCTTAGTAA"
+    cmp := compare_gene("HBB_TEST", ref_seq, mut_seq)
+
+    assert(cmp.total_snps == 3, "3 SNPs expected")
+    assert(cmp.synonymous_count == 1, "1 synonymous")
+    assert(cmp.missense_count == 1, "1 missense")
+    assert(cmp.nonsense_count == 1, "1 nonsense")
+    assert(cmp.sw_score > 50, "SW alignment high score")
+
+    mut saw_glu_val := false
+    mut saw_nonsense := false
+    for v in cmp.variants {
+        if v.protein_change == "p.Glu7Val" and v.effect == "MISSENSE" {
+            saw_glu_val = true
+        }
+        if v.effect == "NONSENSE" and v.severity == "HIGH" {
+            saw_nonsense = true
+        }
+    }
+    assert(saw_glu_val, "Glu->Val missense")
+    assert(saw_nonsense, "Nonsense HIGH severity")
+
+    csv := variants_to_csv([cmp])
+    assert(csv.contains("MISSENSE") and csv.contains("NONSENSE"), "csv export")
+}
+
+fn test_kmer_motifs_and_reports() {
+    mut fasta_src := ""
+    match fs.read("apps/genescope/data/ref_gene.fasta") {
+        Ok(t) => { fasta_src = t }
+        Err(_) => {}
+    }
+    if fasta_src.byte_len > 0 {
+        recs := parse_fasta_text(fasta_src)
+        assert(recs.len == 3, "3 bundled reference genes")
+        g0 := analyze_gene(recs[0].id, recs[0].seq, 15, "")
+        assert(g0.orfs.len >= 1 and g0.motifs.len >= 4, "HBB ORFs and restriction/TATA/Poly-A motifs")
+
+        kr := analyze_kmers([g0.dna], 9, 5)
+        assert(kr.total_kmers > 400 and kr.unique_kmers > 300, "kmer spectrum")
+
+        codons := codon_usage(g0.dna, 5)
+        assert(codons.len == 5, "top codons")
+
+        qc := QcSummary(20, 17, 1000, 500, 990, 950, 38.5, 50.0)
+        html := build_html_report("Test Report", [g0], [], true, qc, true, kr, 12)
+        js := build_json_report([g0], [], true, qc, true, kr, 12)
+        gcsv := genes_to_csv([g0])
+        assert(html.contains("<title>Test Report</title>") and html.contains("HBB_HUMAN_CDS"), "html ok")
+        assert(js.contains("\"status\": \"ok\"") and gcsv.contains("HBB_HUMAN_CDS"), "json/csv ok")
+    }
+    assert(fmt2(12.3456) == "12.35" and fmt2(-0.5) == "-0.50", "fmt2 formatting")
+}

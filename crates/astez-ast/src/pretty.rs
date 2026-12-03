@@ -163,6 +163,7 @@ impl Printer {
     fn fmt_lit_inline(lit: &Literal) -> String {
         match lit {
             Literal::Int(v) => v.to_string(),
+            Literal::UInt(v) => v.to_string(),
             Literal::Float(v) => v.to_string(),
             Literal::Bool(v) => v.to_string(),
             Literal::Nil => "nil".to_string(),

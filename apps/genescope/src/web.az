@@ -1,0 +1,553 @@
+// GeneScope Web Studio Server — Pure Astez HTTP/1.1 + bioaz + GeneScope Backend
+
+from bioaz.fastq import FastaRecord, parse_fasta_text, mean_phred_score, count_q_bases
+from bioaz.seq import gc_content
+from bioaz.clinical import bmi, map_bp, egfr_ckd_epi_2021, qtc_bazett, qtc_fridericia, pk_one_compartment, news2_score
+from decoder import GeneSummary, analyze_gene, sanitize_dna
+from variants import CompareSummary, compare_gene
+from qc_kmer import KmerReport, analyze_kmers
+
+fn resolve_web_dir() -> str {
+    if fs.exists("apps/genescope/web/index.html") {
+        return "apps/genescope/web"
+    }
+    if fs.exists("web/index.html") {
+        return "web"
+    }
+    "apps/genescope/web"
+}
+
+fn resolve_data_dir() -> str {
+    if fs.exists("apps/genescope/data/ref_gene.fasta") {
+        return "apps/genescope/data"
+    }
+    if fs.exists("data/ref_gene.fasta") {
+        return "data"
+    }
+    "apps/genescope/data"
+}
+
+fn mget(m, key: str, fallback) {
+    if typeof(m) != "Map" {
+        return fallback
+    }
+    if m.has(key) {
+        return m.get(key, fallback)
+    }
+    fallback
+}
+
+fn is_valid_float_str(raw: str) -> bool {
+    s := raw.trim()
+    if s.byte_len == 0 { return false }
+    mut has_digit := false
+    for i in 0..s.byte_len {
+        b := s.byte_at(i)
+        if b >= 48 and b <= 57 {
+            has_digit = true
+        } elif b == 46 or b == 43 or b == 45 or b == 101 or b == 69 {
+            // '.', '+', '-', 'e', 'E'
+        } else {
+            return false
+        }
+    }
+    has_digit
+}
+
+fn to_f64_safe(val) -> f64 {
+    t := typeof(val)
+    if t == "int" or t == "float" {
+        return float(val)
+    }
+    if t == "str" {
+        s := val.trim()
+        lo := s.lower()
+        if lo == "" or lo == "nan" { return 0.0 / 0.0 }
+        if lo == "inf" or lo == "+inf" or lo == "infinity" { return 1.0 / 0.0 }
+        if lo == "-inf" or lo == "-infinity" { return -1.0 / 0.0 }
+        if is_valid_float_str(s) {
+            return float(s)
+        }
+        return 0.0 / 0.0
+    }
+    0.0 / 0.0
+}
+
+fn to_i64_safe(val, fallback: i64) -> i64 {
+    t := typeof(val)
+    if t == "int" {
+        return int(val)
+    }
+    if t == "float" {
+        if val != val or (val - val) != 0.0 {
+            return fallback
+        }
+        return int(val)
+    }
+    if t == "str" {
+        return parse_int(val.trim()) ?? fallback
+    }
+    fallback
+}
+
+fn to_bool_safe(val) -> bool {
+    t := typeof(val)
+    if t == "bool" {
+        return val
+    }
+    if t == "str" {
+        lo := val.trim().lower()
+        return lo == "true" or lo == "1" or lo == "yes"
+    }
+    if t == "int" {
+        return val != 0
+    }
+    false
+}
+
+fn json_resp(status: i64, payload) {
+    #{
+        "status": status,
+        "content_type": "application/json; charset=utf-8",
+        "body": json.stringify(payload)
+    }
+}
+
+fn html_resp(status: i64, body: str) {
+    #{
+        "status": status,
+        "content_type": "text/html; charset=utf-8",
+        "body": body
+    }
+}
+
+fn parse_fasta_or_raw(raw: str, default_id: str) -> List<FastaRecord> {
+    trimmed := raw.trim()
+    if trimmed.byte_len == 0 {
+        empty: List<FastaRecord> := []
+        return empty
+    }
+    if trimmed.contains(">") {
+        recs := parse_fasta_text(raw)
+        if recs.len > 0 {
+            return recs
+        }
+    }
+    clean := sanitize_dna(raw)
+    if clean.byte_len == 0 {
+        empty: List<FastaRecord> := []
+        return empty
+    }
+    [FastaRecord(default_id, clean)]
+}
+
+fn gene_to_map(g: GeneSummary) {
+    orfs_out := []
+    for o in g.orfs {
+        orfs_out.push(#{
+            "strand": o.strand,
+            "frame": o.frame,
+            "start": o.start,
+            "end": o.end,
+            "aa_len": o.aa_len,
+            "protein": o.protein
+        })
+    }
+
+    motifs_out := []
+    for m in g.motifs {
+        motifs_out.push(#{
+            "name": m.name,
+            "category": m.category,
+            "pattern": m.pattern,
+            "strand": m.strand,
+            "pos0": m.pos0
+        })
+    }
+
+    codons_out := []
+    for c in g.top_codons {
+        codons_out.push(#{
+            "codon": c.codon,
+            "aa": c.aa,
+            "count": c.count,
+            "pct": c.pct
+        })
+    }
+
+    pp := g.protein_profile
+    #{
+        "id": g.id,
+        "length": g.length,
+        "gc_pct": g.gc_pct,
+        "at_pct": g.at_pct,
+        "entropy_bits": g.entropy_bits,
+        "tm_celsius": g.tm_celsius,
+        "crc32_hex": g.crc32_hex,
+        "rna_preview": g.rna_preview,
+        "rev_comp_preview": g.rev_comp_preview,
+        "has_primary_orf": g.has_primary_orf,
+        "protein_profile": #{
+            "aa_len": pp.aa_len,
+            "mw_da": pp.mw_da,
+            "mw_kda": pp.mw_kda,
+            "gravy": pp.gravy,
+            "net_charge_ph7": pp.net_charge_ph7,
+            "hydrophobic": pp.hydrophobic,
+            "polar": pp.polar,
+            "acidic": pp.acidic,
+            "basic": pp.basic,
+            "aromatic": pp.aromatic,
+            "has_stop": pp.has_stop
+        },
+        "orfs": orfs_out,
+        "motifs": motifs_out,
+        "top_codons": codons_out
+    }
+}
+
+fn compare_to_map(c: CompareSummary) {
+    vars_out := []
+    for v in c.variants {
+        vars_out.push(#{
+            "contig": v.contig,
+            "pos1": v.pos1,
+            "ref_base": v.ref_base,
+            "alt_base": v.alt_base,
+            "kind": v.kind,
+            "codon_change": v.codon_change,
+            "protein_change": v.protein_change,
+            "effect": v.effect,
+            "severity": v.severity,
+            "biochem_shift": v.biochem_shift
+        })
+    }
+    #{
+        "contig": c.contig,
+        "ref_len": c.ref_len,
+        "sample_len": c.sample_len,
+        "sw_score": c.sw_score,
+        "sw_matches": c.sw_matches,
+        "sw_identity_pct": c.sw_identity_pct,
+        "total_snps": c.total_snps,
+        "ti_count": c.ti_count,
+        "tv_count": c.tv_count,
+        "ti_tv": c.ti_tv,
+        "nonsense_count": c.nonsense_count,
+        "missense_count": c.missense_count,
+        "synonymous_count": c.synonymous_count,
+        "noncoding_count": c.noncoding_count,
+        "align_ref": c.align_ref,
+        "align_mid": c.align_mid,
+        "align_qry": c.align_qry,
+        "variants": vars_out
+    }
+}
+
+fn handle_presets() {
+    data_dir := resolve_data_dir()
+    mut ref_fasta := ""
+    mut patient_fasta := ""
+    mut sample_fastq := ""
+
+    match fs.read_text(data_dir + "/ref_gene.fasta") {
+        Ok(s) => { ref_fasta = s }
+        Err(_) => {}
+    }
+    match fs.read_text(data_dir + "/patient_sample.fasta") {
+        Ok(s) => { patient_fasta = s }
+        Err(_) => {}
+    }
+    match fs.read_text(data_dir + "/sample_reads.fastq") {
+        Ok(s) => { sample_fastq = s }
+        Err(_) => {}
+    }
+
+    json_resp(200, #{
+        "ok": true,
+        "platform": str(os.platform()),
+        "ref_fasta": ref_fasta,
+        "patient_fasta": patient_fasta,
+        "sample_fastq": sample_fastq
+    })
+}
+
+fn handle_decode(body_map) {
+    t0 := time.ms()
+    fasta := str(mget(body_map, "fasta", ""))
+    mut min_aa := to_i64_safe(mget(body_map, "min_aa", 15), 15)
+    if min_aa < 3 { min_aa = 3 }
+    custom_motif := str(mget(body_map, "custom_motif", ""))
+
+    recs := parse_fasta_or_raw(fasta, "QUERY_SEQ")
+    genes_out := []
+    for r in recs {
+        g := analyze_gene(r.id, r.seq, min_aa, custom_motif)
+        genes_out.push(gene_to_map(g))
+    }
+
+    elapsed := time.ms() - t0
+    json_resp(200, #{
+        "ok": true,
+        "elapsed_ms": elapsed,
+        "genes": genes_out
+    })
+}
+
+fn handle_compare(body_map) {
+    t0 := time.ms()
+    ref_raw := str(mget(body_map, "ref_fasta", ""))
+    smp_raw := str(mget(body_map, "sample_fasta", ""))
+
+    ref_recs := parse_fasta_or_raw(ref_raw, "REFERENCE")
+    smp_recs := parse_fasta_or_raw(smp_raw, "SAMPLE")
+    if ref_recs.len == 0 or smp_recs.len == 0 {
+        return json_resp(400, #{"ok": false, "error": "Both reference and sample sequences are required"})
+    }
+
+    comps_out := []
+    for i in 0..ref_recs.len {
+        rr := ref_recs[i]
+        mut match_idx: i64 := -1
+        for j in 0..smp_recs.len {
+            if smp_recs[j].id == rr.id {
+                match_idx = j
+                break
+            }
+        }
+        if match_idx < 0 and i < smp_recs.len {
+            match_idx = i
+        }
+        if match_idx >= 0 {
+            sr := smp_recs[match_idx]
+            c := compare_gene(rr.id, rr.seq, sr.seq)
+            comps_out.push(compare_to_map(c))
+        }
+    }
+
+    elapsed := time.ms() - t0
+    json_resp(200, #{
+        "ok": true,
+        "elapsed_ms": elapsed,
+        "comparisons": comps_out
+    })
+}
+
+fn handle_qc(body_map) {
+    t0 := time.ms()
+    fq_raw := str(mget(body_map, "fastq", ""))
+    min_q := to_i64_safe(mget(body_map, "min_q", 20), 20)
+    mut k := to_i64_safe(mget(body_map, "k", 9), 9)
+    if k < 1 { k = 1 }
+    if k > 31 { k = 31 }
+    mut top_n := to_i64_safe(mget(body_map, "top_n", 12), 12)
+    if top_n < 1 { top_n = 1 }
+
+    lines := fq_raw.replace("\r", "").split("\n")
+    seqs: List<str> := []
+    mut total_reads: i64 := 0
+    mut passed_reads: i64 := 0
+    mut total_bases: i64 := 0
+    mut gc_bases: i64 := 0
+    mut q20_bases: i64 := 0
+    mut q30_bases: i64 := 0
+    mut mean_sum: f64 := 0.0
+
+    mut idx: i64 := 0
+    while idx + 3 < lines.len {
+        hdr := lines[idx].trim()
+        if hdr.byte_len == 0 {
+            idx += 1
+            continue
+        }
+        if hdr.starts_with("@") {
+            seq := lines[idx + 1].trim()
+            qual := lines[idx + 3].trim()
+            if seq.byte_len > 0 and qual.byte_len > 0 {
+                total_reads += 1
+                total_bases += seq.byte_len
+                mq := mean_phred_score(qual)
+                mean_sum += mq * float(qual.byte_len)
+                if mq >= float(min_q) {
+                    passed_reads += 1
+                }
+                q20_bases += count_q_bases(qual, 20)
+                q30_bases += count_q_bases(qual, 30)
+                gc_f := gc_content(seq) * float(seq.byte_len) / 100.0
+                gc_bases += int(math.floor(gc_f + 0.5))
+                seqs.push(seq)
+            }
+            idx += 4
+        } else {
+            idx += 1
+        }
+    }
+
+    if total_reads == 0 {
+        return json_resp(400, #{"ok": false, "error": "No valid 4-line FASTQ reads (@header / seq / + / qual) found"})
+    }
+
+    mean_qual := if total_bases > 0 { mean_sum / float(total_bases) } else { 0.0 }
+    gc_pct := if total_bases > 0 { float(gc_bases) * 100.0 / float(total_bases) } else { 0.0 }
+
+    kr := analyze_kmers(seqs, k, top_n)
+    top_out := []
+    for item in kr.top {
+        top_out.push(#{
+            "seq": item.seq,
+            "count": item.count,
+            "gc_pct": item.gc_pct
+        })
+    }
+
+    elapsed := time.ms() - t0
+    json_resp(200, #{
+        "ok": true,
+        "elapsed_ms": elapsed,
+        "qc": #{
+            "total_reads": total_reads,
+            "passed_reads": passed_reads,
+            "total_bases": total_bases,
+            "gc_bases": gc_bases,
+            "q20_bases": q20_bases,
+            "q30_bases": q30_bases,
+            "mean_quality": mean_qual,
+            "gc_pct": gc_pct
+        },
+        "kmer": #{
+            "k": kr.k,
+            "total_kmers": kr.total_kmers,
+            "unique_kmers": kr.unique_kmers,
+            "singleton_kmers": kr.singleton_kmers,
+            "top": top_out
+        }
+    })
+}
+
+fn handle_clinical(body_map) {
+    t0 := time.ms()
+    calc := str(mget(body_map, "calc", ""))
+    elapsed := time.ms() - t0
+
+    if calc == "news2" {
+        rr := to_i64_safe(mget(body_map, "resp_rate", -1), -1)
+        spo2 := to_i64_safe(mget(body_map, "spo2", -1), -1)
+        sbp := to_i64_safe(mget(body_map, "sys_bp", -1), -1)
+        pulse := to_i64_safe(mget(body_map, "pulse", -1), -1)
+        temp_c := to_f64_safe(mget(body_map, "temp_c", ""))
+        on_o2 := to_bool_safe(mget(body_map, "on_o2", false))
+        alert := to_bool_safe(mget(body_map, "alert", true))
+        match news2_score(rr, spo2, on_o2, sbp, pulse, temp_c, alert) {
+            Ok(score) => return json_resp(200, #{"ok": true, "elapsed_ms": elapsed, "result": score})
+            Err(e) => return json_resp(200, #{"ok": false, "elapsed_ms": elapsed, "error": e})
+        }
+    }
+
+    if calc == "bmi" {
+        w := to_f64_safe(mget(body_map, "weight_kg", ""))
+        h := to_f64_safe(mget(body_map, "height_m", ""))
+        match bmi(w, h) {
+            Ok(v) => return json_resp(200, #{"ok": true, "elapsed_ms": elapsed, "result": v})
+            Err(e) => return json_resp(200, #{"ok": false, "elapsed_ms": elapsed, "error": e})
+        }
+    }
+
+    if calc == "egfr" {
+        cr := to_f64_safe(mget(body_map, "creatinine", ""))
+        age := to_f64_safe(mget(body_map, "age", ""))
+        fem := to_bool_safe(mget(body_map, "is_female", false))
+        match egfr_ckd_epi_2021(cr, age, fem) {
+            Ok(v) => return json_resp(200, #{"ok": true, "elapsed_ms": elapsed, "result": v})
+            Err(e) => return json_resp(200, #{"ok": false, "elapsed_ms": elapsed, "error": e})
+        }
+    }
+
+    if calc == "qtc" {
+        qt := to_f64_safe(mget(body_map, "qt_ms", ""))
+        rr := to_f64_safe(mget(body_map, "rr_sec", ""))
+        match qtc_bazett(qt, rr) {
+            Ok(baz) => {
+                match qtc_fridericia(qt, rr) {
+                    Ok(frid) => {
+                        msg := "Bazett=" + str(baz) + " | Fridericia=" + str(frid)
+                        return json_resp(200, #{"ok": true, "elapsed_ms": elapsed, "result": msg})
+                    }
+                    Err(e) => return json_resp(200, #{"ok": false, "elapsed_ms": elapsed, "error": e})
+                }
+            }
+            Err(e) => return json_resp(200, #{"ok": false, "elapsed_ms": elapsed, "error": e})
+        }
+    }
+
+    if calc == "map" {
+        sys := to_f64_safe(mget(body_map, "systolic", ""))
+        dia := to_f64_safe(mget(body_map, "diastolic", ""))
+        match map_bp(sys, dia) {
+            Ok(v) => return json_resp(200, #{"ok": true, "elapsed_ms": elapsed, "result": v})
+            Err(e) => return json_resp(200, #{"ok": false, "elapsed_ms": elapsed, "error": e})
+        }
+    }
+
+    if calc == "pk" {
+        c0 := to_f64_safe(mget(body_map, "c0", ""))
+        hl := to_f64_safe(mget(body_map, "half_life_h", ""))
+        t := to_f64_safe(mget(body_map, "time_h", ""))
+        match pk_one_compartment(c0, hl, t) {
+            Ok(v) => return json_resp(200, #{"ok": true, "elapsed_ms": elapsed, "result": v})
+            Err(e) => return json_resp(200, #{"ok": false, "elapsed_ms": elapsed, "error": e})
+        }
+    }
+
+    json_resp(400, #{"ok": false, "error": "Unknown clinical calculator: " + calc})
+}
+
+fn handle_request(req) {
+    method := str(req["method"])
+    path := str(req["path"])
+    raw_body := str(req["body"])
+
+    if method == "GET" and (path == "/" or path == "/index.html") {
+        index_path := resolve_web_dir() + "/index.html"
+        match fs.read_text(index_path) {
+            Ok(html) => return html_resp(200, html)
+            Err(e) => return html_resp(500, "<h1>GeneScope Error</h1><p>" + str(e) + "</p>")
+        }
+    }
+
+    if method == "GET" and path == "/favicon.ico" {
+        svg := "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='#0284c7'/><text x='5' y='22' font-family='sans-serif' font-size='16' font-weight='bold' fill='white'>Az</text></svg>"
+        return #{
+            "status": 200,
+            "content_type": "image/svg+xml",
+            "body": svg
+        }
+    }
+
+    if method == "GET" and path == "/api/presets" {
+        return handle_presets()
+    }
+
+    if method == "POST" {
+        match json.parse(raw_body) {
+            Ok(parsed) => {
+                if path == "/api/decode" { return handle_decode(parsed) }
+                if path == "/api/compare" { return handle_compare(parsed) }
+                if path == "/api/qc" { return handle_qc(parsed) }
+                if path == "/api/clinical" { return handle_clinical(parsed) }
+            }
+            Err(e) => {
+                return json_resp(400, #{"ok": false, "error": "Invalid JSON body: " + str(e)})
+            }
+        }
+    }
+
+    json_resp(404, #{"ok": false, "error": "Not found: " + method + " " + path})
+}
+
+addr := "127.0.0.1:8765"
+print("==================================================================")
+print("  GeneScope Live Web Studio — Powered 100% by Astez (.az)")
+print("  URL: http://" + addr)
+print("  Press Ctrl+C to stop.")
+print("==================================================================")
+http.serve(addr, handle_request)

@@ -558,9 +558,9 @@ impl CEmitter {
 
         // Buffer `main()` body separately so lifted OS thread worker functions are spliced BEFORE `int main(void)`!
         let saved_out = std::mem::take(&mut self.out);
-        self.out.push_str("int main(void) {\n");
+        self.out.push_str("int main(int az__main_argc, char** az__main_argv) {\n");
         self.indent = 1;
-        self.writeln_indented("az_rt_init();");
+        self.writeln_indented("az_rt_init(az__main_argc, az__main_argv);");
         self.push_scope();
         self.current_fn_ret = CType::I32;
 
@@ -577,7 +577,7 @@ impl CEmitter {
             }
         }
 
-        if self.functions.contains_key("main") {
+        if program.should_auto_call_main() {
             self.writeln_indented("az_user_main();");
         }
         self.writeln_indented("return 0;");
@@ -710,6 +710,7 @@ impl CEmitter {
     fn quick_infer_expr(&self, expr: &Expr, params: &[(String, CType, bool, Option<Expr>)]) -> CType {
         match &expr.kind {
             ExprKind::Literal(Literal::Int(_)) => CType::I64,
+            ExprKind::Literal(Literal::UInt(_)) => CType::U64,
             ExprKind::Literal(Literal::Float(_)) => CType::F64,
             ExprKind::Literal(Literal::Bool(_)) => CType::Bool,
             ExprKind::Literal(Literal::Str(_)) | ExprKind::InterpString(_) => CType::Str,
@@ -746,11 +747,22 @@ impl CEmitter {
                 | BinaryOp::Ge
                 | BinaryOp::And
                 | BinaryOp::Or => CType::Bool,
+                BinaryOp::IntDiv => {
+                    let lt = self.quick_infer_expr(left, params);
+                    let rt = self.quick_infer_expr(right, params);
+                    if lt == CType::U64 || rt == CType::U64 {
+                        CType::U64
+                    } else {
+                        CType::I64
+                    }
+                }
                 _ => {
                     let lt = self.quick_infer_expr(left, params);
                     let rt = self.quick_infer_expr(right, params);
                     if lt.is_float() || rt.is_float() {
                         CType::F64
+                    } else if lt == CType::U64 || rt == CType::U64 {
+                        CType::U64
                     } else {
                         CType::I64
                     }
@@ -1114,9 +1126,25 @@ impl CEmitter {
                     }
                     return;
                 }
-                let (lhs, _) = self.emit_expr(target);
+                let (lhs, lt) = self.emit_expr(target);
                 let (rhs, _) = self.emit_expr(value);
-                self.writeln_indented(&format!("{} {} {};", lhs, op.as_str(), rhs));
+                if matches!(op, AssignOp::DivAssign) && !lt.is_float() {
+                    let div_fn = if matches!(lt, CType::U64 | CType::USize) {
+                        "az_div_u64"
+                    } else {
+                        "az_div_i64"
+                    };
+                    self.writeln_indented(&format!("{} = {}({}, {});", lhs, div_fn, lhs, rhs));
+                } else if matches!(op, AssignOp::ModAssign) && !lt.is_float() {
+                    let mod_fn = if matches!(lt, CType::U64 | CType::USize) {
+                        "az_mod_u64"
+                    } else {
+                        "az_mod_i64"
+                    };
+                    self.writeln_indented(&format!("{} = {}({}, {});", lhs, mod_fn, lhs, rhs));
+                } else {
+                    self.writeln_indented(&format!("{} {} {};", lhs, op.as_str(), rhs));
+                }
             }
             StmtKind::Return(opt_expr) => {
                 if let Some(e) = opt_expr {
@@ -1487,6 +1515,7 @@ impl CEmitter {
     fn emit_literal(&self, lit: &Literal) -> (String, CType) {
         match lit {
             Literal::Int(v) => (format!("{}LL", v), CType::I64),
+            Literal::UInt(v) => (format!("{}ULL", v), CType::U64),
             Literal::Float(v) => {
                 let s = if v.fract() == 0.0 {
                     format!("{:.1}", v)
@@ -1522,6 +1551,7 @@ impl CEmitter {
                                     fmt_args.push(format!("(unsigned long long)({})", code))
                                 }
                                 CType::U32 => fmt_args.push(format!("(unsigned int)({})", code)),
+                                CType::F64 => fmt_args.push(format!("az_fmt_f64((double)({}))", code)),
                                 CType::Bool => {
                                     fmt_args.push(format!("(({}) ? \"true\" : \"false\")", code))
                                 }
@@ -1627,17 +1657,93 @@ impl CEmitter {
                         if matches!(lt, CType::Str) && matches!(rt, CType::Str) {
                             let cmp = format!("az_str_cmp({}, {}) {} 0", lc, rc, op.as_str());
                             (format!("({})", cmp), CType::Bool)
+                        } else if lt == CType::U64 && rt == CType::U64 {
+                            (
+                                format!("((uint64_t)({}) {} (uint64_t)({}))", lc, op.as_str(), rc),
+                                CType::Bool,
+                            )
+                        } else if lt == CType::U64 && rt.is_int() && !matches!(rt, CType::USize) {
+                            (
+                                format!(
+                                    "(az_cmp_u64_i64((uint64_t)({}), (int64_t)({})) {} 0)",
+                                    lc, rc, op.as_str()
+                                ),
+                                CType::Bool,
+                            )
+                        } else if rt == CType::U64 && lt.is_int() && !matches!(lt, CType::USize) {
+                            (
+                                format!(
+                                    "(az_cmp_i64_u64((int64_t)({}), (uint64_t)({})) {} 0)",
+                                    lc, rc, op.as_str()
+                                ),
+                                CType::Bool,
+                            )
                         } else {
                             (format!("(({}) {} ({}))", lc, op.as_str(), rc), CType::Bool)
                         }
                     }
-                    _ => {
-                        let out_ty = if lt.is_float() || rt.is_float() {
-                            CType::F64
+                    BinaryOp::IntDiv => {
+                        if lt.is_float() || rt.is_float() {
+                            (
+                                format!("az_idiv_f64((double)({}), (double)({}))", lc, rc),
+                                CType::I64,
+                            )
+                        } else if lt == CType::U64 || rt == CType::U64 {
+                            (
+                                format!("az_div_u64((uint64_t)({}), (uint64_t)({}))", lc, rc),
+                                CType::U64,
+                            )
                         } else {
-                            CType::I64
-                        };
-                        (format!("(({}) {} ({}))", lc, op.as_str(), rc), out_ty)
+                            (
+                                format!("az_idiv_i64((int64_t)({}), (int64_t)({}))", lc, rc),
+                                CType::I64,
+                            )
+                        }
+                    }
+                    BinaryOp::Div => {
+                        if lt.is_float() || rt.is_float() {
+                            (format!("az_div_f64((double)({}), (double)({}))", lc, rc), CType::F64)
+                        } else if lt == CType::U64 || rt == CType::U64 {
+                            (
+                                format!("az_div_u64((uint64_t)({}), (uint64_t)({}))", lc, rc),
+                                CType::U64,
+                            )
+                        } else {
+                            (
+                                format!("az_div_i64((int64_t)({}), (int64_t)({}))", lc, rc),
+                                CType::I64,
+                            )
+                        }
+                    }
+                    BinaryOp::Mod => {
+                        if lt.is_float() || rt.is_float() {
+                            (
+                                format!("fmod((double)({}), (double)({}))", lc, rc),
+                                CType::F64,
+                            )
+                        } else if lt == CType::U64 || rt == CType::U64 {
+                            (
+                                format!("az_mod_u64((uint64_t)({}), (uint64_t)({}))", lc, rc),
+                                CType::U64,
+                            )
+                        } else {
+                            (
+                                format!("az_mod_i64((int64_t)({}), (int64_t)({}))", lc, rc),
+                                CType::I64,
+                            )
+                        }
+                    }
+                    _ => {
+                        if lt.is_float() || rt.is_float() {
+                            (format!("(({}) {} ({}))", lc, op.as_str(), rc), CType::F64)
+                        } else if lt == CType::U64 || rt == CType::U64 {
+                            (
+                                format!("((uint64_t)({}) {} (uint64_t)({}))", lc, op.as_str(), rc),
+                                CType::U64,
+                            )
+                        } else {
+                            (format!("(({}) {} ({}))", lc, op.as_str(), rc), CType::I64)
+                        }
                     }
                 }
             }
@@ -1650,7 +1756,7 @@ impl CEmitter {
                         self.writeln_indented(&format!("if (!{0}.is_ok) return {0};", tmp));
                     } else {
                         self.writeln_indented(&format!(
-                            "if (!{0}.is_ok) {{ fprintf(stderr, \"uncaught Err: %s\\n\", {0}.err ? {0}.err : \"\"); exit(1); }}",
+                            "if (!{0}.is_ok) {{ fflush(stdout); fprintf(stderr, \"uncaught Err: %s\\n\", {0}.err ? {0}.err : \"\"); exit(1); }}",
                             tmp
                         ));
                     }
@@ -1950,6 +2056,12 @@ impl CEmitter {
                             CType::Result(Box::new(CType::Void)),
                         );
                     }
+                    ("os", "args") => {
+                        return ("az_os_args()".into(), CType::List(Box::new(CType::Str)));
+                    }
+                    ("os", "platform") => {
+                        return ("az_os_platform()".into(), CType::Str);
+                    }
                     _ => {}
                 }
 
@@ -2193,7 +2305,7 @@ impl CEmitter {
                         CType::Bool => (format!("(({}) ? \"true\" : \"false\")", v), CType::Str),
                         CType::Char => (format!("az_chr((int64_t)({}))", v), CType::Str),
                         CType::F64 => (
-                            format!("az_str_dup(az_fmt(\"%.6g\", (double)({})))", v),
+                            format!("az_str_dup(az_fmt_f64((double)({})))", v),
                             CType::Str,
                         ),
                         CType::U64 | CType::USize => (
@@ -2232,6 +2344,13 @@ impl CEmitter {
                 "parse_int" => {
                     let s = self.emit_expr(&args[0].value).0;
                     return (format!("az_parse_int({})", s), CType::OptInt);
+                }
+                "input" => {
+                    let prompt = args
+                        .first()
+                        .map(|a| self.emit_expr(&a.value).0)
+                        .unwrap_or_else(|| "\"\"".into());
+                    return (format!("az_input({})", prompt), CType::Str);
                 }
                 "Ok" => {
                     let (v, vt) = self.emit_expr(&args[0].value);
@@ -2302,13 +2421,28 @@ impl CEmitter {
         let expected_params = &sig.params[start..];
         let mut out: Vec<Option<String>> = vec![None; expected_params.len()];
         for (i, arg) in args.iter().enumerate() {
-            let (code, _) = self.emit_expr(&arg.value);
-            if let Some(aname) = &arg.name {
-                if let Some(pos) = expected_params.iter().position(|(n, _, _, _)| n == &aname.name) {
-                    out[pos] = Some(code);
-                }
+            let pos = if let Some(aname) = &arg.name {
+                expected_params.iter().position(|(n, _, _, _)| n == &aname.name)
             } else if i < out.len() {
-                out[i] = Some(code);
+                Some(i)
+            } else {
+                None
+            };
+            let code = if let Some(p) = pos {
+                match (&arg.value.kind, &expected_params[p].1) {
+                    (ExprKind::List(items), CType::List(el)) if items.is_empty() => {
+                        format!("{}_new(4)", CType::list_c_name(el))
+                    }
+                    (ExprKind::Map(entries), map_ty @ CType::Map(_, _)) if entries.is_empty() => {
+                        format!("{}_new(16)", map_ty.map_c_prefix())
+                    }
+                    _ => self.emit_expr(&arg.value).0,
+                }
+            } else {
+                self.emit_expr(&arg.value).0
+            };
+            if let Some(p) = pos {
+                out[p] = Some(code);
             }
         }
         let mut final_args = Vec::with_capacity(expected_params.len());

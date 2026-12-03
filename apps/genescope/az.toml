@@ -1,0 +1,12 @@
+[package]
+name = "genescope"
+version = "1.0.0"
+entry = "src/main.az"
+
+[dependencies]
+bioaz = { path = "../../libs/bioaz" }
+termaz = { path = "../../libs/termaz" }
+textalg = { path = "../../libs/textalg" }
+sortaz = { path = "../../libs/sortaz" }
+csvaz = { path = "../../libs/csvaz" }
+hashaz = { path = "../../libs/hashaz" }

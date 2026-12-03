@@ -316,14 +316,20 @@ impl<'a> Lexer<'a> {
         } else {
             match clean.parse::<i64>() {
                 Ok(val) => self.emit(TokenKind::IntLit(val), start, self.pos),
-                Err(_) => {
-                    self.diagnostics.push(
-                        Diagnostic::error(format!("integer literal `{}` overflows i64", raw))
-                            .with_code("E0005")
-                            .with_label(self.span(start, self.pos), "value out of range for i64"),
-                    );
-                    self.emit(TokenKind::IntLit(0), start, self.pos);
-                }
+                Err(_) => match clean.parse::<u64>() {
+                    Ok(uval) => self.emit(TokenKind::UIntLit(uval), start, self.pos),
+                    Err(_) => {
+                        self.diagnostics.push(
+                            Diagnostic::error(format!("integer literal `{}` overflows u64", raw))
+                                .with_code("E0005")
+                                .with_label(
+                                    self.span(start, self.pos),
+                                    "value out of range for i64/u64",
+                                ),
+                        );
+                        self.emit(TokenKind::IntLit(0), start, self.pos);
+                    }
+                },
             }
         }
     }
@@ -358,14 +364,17 @@ impl<'a> Lexer<'a> {
         }
         match i64::from_str_radix(&digits, radix) {
             Ok(val) => self.emit(TokenKind::IntLit(val), start, self.pos),
-            Err(_) => {
-                self.diagnostics.push(
-                    Diagnostic::error(format!("invalid {} literal", label))
-                        .with_code("E0005")
-                        .with_label(self.span(start, self.pos), "value overflows i64"),
-                );
-                self.emit(TokenKind::IntLit(0), start, self.pos);
-            }
+            Err(_) => match u64::from_str_radix(&digits, radix) {
+                Ok(uval) => self.emit(TokenKind::UIntLit(uval), start, self.pos),
+                Err(_) => {
+                    self.diagnostics.push(
+                        Diagnostic::error(format!("invalid {} literal", label))
+                            .with_code("E0005")
+                            .with_label(self.span(start, self.pos), "value overflows u64"),
+                    );
+                    self.emit(TokenKind::IntLit(0), start, self.pos);
+                }
+            },
         }
     }
 

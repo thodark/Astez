@@ -154,7 +154,7 @@ impl CType {
             CType::U64 | CType::USize => "%llu",
             CType::U32 => "%u",
             CType::I32 | CType::U8 => "%d",
-            CType::F64 => "%.6g",
+            CType::F64 => "%s",
             CType::Bool | CType::Str | CType::Ptr(_) => "%s",
             CType::Char => "%c",
             _ => "%p",

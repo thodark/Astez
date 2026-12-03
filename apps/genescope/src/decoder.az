@@ -1,0 +1,396 @@
+// GeneScope Decoder — DNA/RNA sanitization, 6-frame ORF decoding, protein biophysics,
+// KMP motif/restriction scanning & codon usage statistics.
+
+from bioaz.seq import Orf, find_orfs, translate, reverse_complement, transcribe, gc_content, shannon_entropy, melting_temp_tm
+from textalg import kmp_search
+from hashaz import crc32, hex_u32
+
+pub type ProteinProfile {
+    pub aa_len: i64
+    pub mw_da: f64
+    pub mw_kda: f64
+    pub gravy: f64
+    pub net_charge_ph7: f64
+    pub hydrophobic: i64
+    pub polar: i64
+    pub acidic: i64
+    pub basic: i64
+    pub aromatic: i64
+    pub has_stop: bool
+}
+
+pub type MotifHit {
+    pub name: str
+    pub category: str
+    pub pattern: str
+    pub strand: str
+    pub pos0: i64
+}
+
+pub type CodonStat {
+    pub codon: str
+    pub aa: str
+    pub count: i64
+    pub pct: f64
+}
+
+pub type GeneSummary {
+    pub id: str
+    pub dna: str
+    pub rna_preview: str
+    pub rev_comp_preview: str
+    pub length: i64
+    pub gc_pct: f64
+    pub at_pct: f64
+    pub entropy_bits: f64
+    pub tm_celsius: f64
+    pub crc32_hex: str
+    pub orfs: List<Orf>
+    pub has_primary_orf: bool
+    pub primary_orf: Orf
+    pub protein_profile: ProteinProfile
+    pub motifs: List<MotifHit>
+    pub top_codons: List<CodonStat>
+}
+
+pub fn sanitize_dna(raw: str) -> str {
+    n := raw.byte_len
+    buf: List<u8> := []
+    for i in 0..n {
+        mut b := raw.byte_at(i)
+        if b >= 97 and b <= 122 {
+            b -= 32
+        }
+        if b == 85 {
+            b = 84
+        }
+        if b == 65 or b == 67 or b == 71 or b == 84 or b == 78 or b == 82 or b == 89 or b == 83 or b == 87 or b == 75 or b == 77 {
+            buf.push(b)
+        }
+    }
+    bytes_to_str(buf)
+}
+
+pub fn aa_three_letter(code: i64) -> str {
+    if code == 65 { return "Ala" }
+    if code == 67 { return "Cys" }
+    if code == 68 { return "Asp" }
+    if code == 69 { return "Glu" }
+    if code == 70 { return "Phe" }
+    if code == 71 { return "Gly" }
+    if code == 72 { return "His" }
+    if code == 73 { return "Ile" }
+    if code == 75 { return "Lys" }
+    if code == 76 { return "Leu" }
+    if code == 77 { return "Met" }
+    if code == 78 { return "Asn" }
+    if code == 80 { return "Pro" }
+    if code == 81 { return "Gln" }
+    if code == 82 { return "Arg" }
+    if code == 83 { return "Ser" }
+    if code == 84 { return "Thr" }
+    if code == 86 { return "Val" }
+    if code == 87 { return "Trp" }
+    if code == 89 { return "Tyr" }
+    if code == 42 { return "Ter" }
+    "Xaa"
+}
+
+pub fn aa_class_name(code: i64) -> str {
+    if code == 65 or code == 86 or code == 73 or code == 76 or code == 77 or code == 70 or code == 87 or code == 80 {
+        return "Hydrophobic"
+    }
+    if code == 68 or code == 69 {
+        return "Acidic"
+    }
+    if code == 75 or code == 82 or code == 72 {
+        return "Basic"
+    }
+    if code == 42 {
+        return "Stop"
+    }
+    "Polar"
+}
+
+fn aa_residue_mw(code: i64) -> f64 {
+    if code == 65 { return 89.094 }
+    if code == 82 { return 174.203 }
+    if code == 78 { return 132.119 }
+    if code == 68 { return 133.104 }
+    if code == 67 { return 121.154 }
+    if code == 69 { return 147.131 }
+    if code == 81 { return 146.146 }
+    if code == 71 { return 75.067 }
+    if code == 72 { return 155.156 }
+    if code == 73 { return 131.175 }
+    if code == 76 { return 131.175 }
+    if code == 75 { return 146.189 }
+    if code == 77 { return 149.208 }
+    if code == 70 { return 165.192 }
+    if code == 80 { return 115.132 }
+    if code == 83 { return 105.093 }
+    if code == 84 { return 119.120 }
+    if code == 87 { return 204.228 }
+    if code == 89 { return 181.191 }
+    if code == 86 { return 117.148 }
+    0.0
+}
+
+fn aa_kd_hydropathy(code: i64) -> f64 {
+    if code == 73 { return 4.5 }
+    if code == 86 { return 4.2 }
+    if code == 76 { return 3.8 }
+    if code == 70 { return 2.8 }
+    if code == 67 { return 2.5 }
+    if code == 77 { return 1.9 }
+    if code == 65 { return 1.8 }
+    if code == 71 { return -0.4 }
+    if code == 84 { return -0.7 }
+    if code == 83 { return -0.8 }
+    if code == 87 { return -0.9 }
+    if code == 89 { return -1.3 }
+    if code == 80 { return -1.6 }
+    if code == 72 { return -3.2 }
+    if code == 69 { return -3.5 }
+    if code == 81 { return -3.5 }
+    if code == 68 { return -3.5 }
+    if code == 78 { return -3.5 }
+    if code == 75 { return -3.9 }
+    if code == 82 { return -4.5 }
+    0.0
+}
+
+pub fn analyze_protein(prot: str) -> ProteinProfile {
+    n := prot.byte_len
+    mut aa_count: i64 := 0
+    mut mw: f64 := 0.0
+    mut kd_sum: f64 := 0.0
+    mut charge: f64 := 0.0
+    mut hyd: i64 := 0
+    mut pol: i64 := 0
+    mut ac: i64 := 0
+    mut bas: i64 := 0
+    mut aro: i64 := 0
+    mut has_stop := false
+
+    for i in 0..n {
+        c := prot.byte_at(i)
+        if c == 42 {
+            has_stop = true
+            continue
+        }
+        rw := aa_residue_mw(c)
+        if rw > 0.0 {
+            aa_count += 1
+            mw += rw
+            kd_sum += aa_kd_hydropathy(c)
+            if c == 65 or c == 86 or c == 73 or c == 76 or c == 77 or c == 70 or c == 87 or c == 80 {
+                hyd += 1
+            } elif c == 68 or c == 69 {
+                ac += 1
+                charge -= 1.0
+            } elif c == 75 or c == 82 {
+                bas += 1
+                charge += 1.0
+            } elif c == 72 {
+                bas += 1
+                charge += 0.1
+            } else {
+                pol += 1
+            }
+            if c == 70 or c == 87 or c == 89 {
+                aro += 1
+            }
+        }
+    }
+
+    if aa_count > 1 {
+        mw -= float(aa_count - 1) * 18.015
+    }
+    gravy := if aa_count > 0 { kd_sum / float(aa_count) } else { 0.0 }
+    ProteinProfile(aa_count, mw, mw / 1000.0, gravy, charge, hyd, pol, ac, bas, aro, has_stop)
+}
+
+fn scan_one_motif(dna: str, rc: str, dna_len: i64, name: str, cat: str, pat: str) -> List<MotifHit> {
+    found: List<MotifHit> := []
+    if pat.byte_len > 0 {
+        hits_fwd := kmp_search(dna, pat)
+        for p in hits_fwd {
+            found.push(MotifHit(name, cat, pat, "+", p))
+        }
+        hits_rev := kmp_search(rc, pat)
+        plen := pat.byte_len
+        for rp in hits_rev {
+            orig_pos := dna_len - (rp + plen)
+            mut duplicate := false
+            for p in hits_fwd {
+                if p == orig_pos {
+                    duplicate = true
+                    break
+                }
+            }
+            if not duplicate {
+                found.push(MotifHit(name, cat, pat, "-", orig_pos))
+            }
+        }
+    }
+    found
+}
+
+fn append_motifs(dst: List<MotifHit>, src: List<MotifHit>) -> List<MotifHit> {
+    out: List<MotifHit> := []
+    for x in dst { out.push(x) }
+    for y in src { out.push(y) }
+    out
+}
+
+pub fn scan_motifs(dna: str, custom_pattern: str = "") -> List<MotifHit> {
+    clean := sanitize_dna(dna)
+    rc := reverse_complement(clean)
+    n := clean.byte_len
+    mut hits: List<MotifHit> := []
+
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "EcoRI", "Restriction", "GAATTC"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "BamHI", "Restriction", "GGATCC"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "HindIII", "Restriction", "AAGCTT"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "NotI", "Restriction", "GCGGCCGC"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "XhoI", "Restriction", "CTCGAG"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "PstI", "Restriction", "CTGCAG"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "SacI", "Restriction", "GAGCTC"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "SalI", "Restriction", "GTCGAC"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "TATA-box", "Promoter", "TATAAA"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "Poly-A", "Signal", "AATAAA"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "Shine-Dalgarno", "RBS", "AGGAGG"))
+    hits = append_motifs(hits, scan_one_motif(clean, rc, n, "Kozak-core", "Initiation", "GCCACCATG"))
+
+    if custom_pattern.byte_len > 0 {
+        cpat := sanitize_dna(custom_pattern)
+        if cpat.byte_len > 0 {
+            hits = append_motifs(hits, scan_one_motif(clean, rc, n, "Custom", "UserQuery", cpat))
+        }
+    }
+
+    // Sort motif hits by position ascending
+    m := hits.len
+    mut i: i64 := 1
+    while i < m {
+        key := hits[i]
+        mut j := i - 1
+        while j >= 0 and hits[j].pos0 > key.pos0 {
+            hits[j + 1] = hits[j]
+            j -= 1
+        }
+        hits[j + 1] = key
+        i += 1
+    }
+    hits
+}
+
+pub fn codon_usage(dna: str, top_n: i64 = 10) -> List<CodonStat> {
+    clean := sanitize_dna(dna)
+    n := clean.byte_len
+    counts: Map<str, i64> := #{}
+    mut total: i64 := 0
+    mut i: i64 := 0
+    while i + 2 < n {
+        codon := clean.slice(i, i + 3)
+        counts[codon] = counts.get(codon, 0) + 1
+        total += 1
+        i += 3
+    }
+
+    all_stats: List<CodonStat> := []
+    for c in counts.keys() {
+        cnt := counts.get(c, 0)
+        aa := translate(c, false)
+        pct := if total > 0 { (float(cnt) * 100.0) / float(total) } else { 0.0 }
+        all_stats.push(CodonStat(c, aa, cnt, pct))
+    }
+
+    k := all_stats.len
+    mut idx: i64 := 1
+    while idx < k {
+        key := all_stats[idx]
+        mut j := idx - 1
+        while j >= 0 and all_stats[j].count < key.count {
+            all_stats[j + 1] = all_stats[j]
+            j -= 1
+        }
+        all_stats[j + 1] = key
+        idx += 1
+    }
+
+    if top_n > 0 and all_stats.len > top_n {
+        return all_stats.slice(0, top_n)
+    }
+    all_stats
+}
+
+pub fn sort_orfs_desc(orfs: List<Orf>) -> List<Orf> {
+    out: List<Orf> := []
+    for o in orfs {
+        out.push(o)
+    }
+    m := out.len
+    mut i: i64 := 1
+    while i < m {
+        key := out[i]
+        mut j := i - 1
+        while j >= 0 and out[j].aa_len < key.aa_len {
+            out[j + 1] = out[j]
+            j -= 1
+        }
+        out[j + 1] = key
+        i += 1
+    }
+    out
+}
+
+pub fn analyze_gene(id: str, raw_dna: str, min_aa: i64 = 15, custom_motif: str = "") -> GeneSummary {
+    dna := sanitize_dna(raw_dna)
+    n := dna.byte_len
+    rna := transcribe(dna)
+    rc := reverse_complement(dna)
+    rna_prev := if rna.byte_len > 36 { rna.slice(0, 36) + "..." } else { rna }
+    rc_prev := if rc.byte_len > 36 { rc.slice(0, 36) + "..." } else { rc }
+
+    gc := gc_content(dna)
+    at := if n > 0 { 100.0 - gc } else { 0.0 }
+    ent := shannon_entropy(dna)
+    tm := melting_temp_tm(dna)
+    sig_hex := hex_u32(crc32(dna))
+
+    raw_orfs := find_orfs(dna, min_aa)
+    orfs := sort_orfs_desc(raw_orfs)
+
+    mut has_prim := false
+    mut prim := Orf(0, 0, 1, 1, 0, "")
+    if orfs.len > 0 {
+        has_prim = true
+        prim = orfs[0]
+    }
+    p_seq := if has_prim { prim.protein } else { translate(dna, true) }
+    p_prof := analyze_protein(p_seq)
+
+    motifs := scan_motifs(dna, custom_motif)
+    codons := codon_usage(dna, 8)
+
+    GeneSummary(
+        id,
+        dna,
+        rna_prev,
+        rc_prev,
+        n,
+        gc,
+        at,
+        ent,
+        tm,
+        sig_hex,
+        orfs,
+        has_prim,
+        prim,
+        p_prof,
+        motifs,
+        codons
+    )
+}

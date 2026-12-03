@@ -86,6 +86,56 @@ fn leak() -> Node {
     );
     assert!(bad.has_errors());
     assert_eq!(bad.diagnostics[0].code.as_deref(), Some("E0311"));
+
+    // Container escape via `.push(...)`
+    let bad_push = check(
+        r#"
+type Node {
+    id: i64
+}
+holder := []
+with arena as a {
+    p := a.alloc(Node, 1)
+    holder.push(p)
+}
+"#,
+        CheckOptions::default(),
+    );
+    assert!(bad_push.has_errors());
+    assert_eq!(bad_push.diagnostics[0].code.as_deref(), Some("E0311"));
+
+    // Container escape via index assignment `holder[0] = p`
+    let bad_index = check(
+        r#"
+type Node {
+    id: i64
+}
+holder := [nil]
+with arena as a {
+    p := a.alloc(Node, 1)
+    holder[0] = p
+}
+"#,
+        CheckOptions::default(),
+    );
+    assert!(bad_index.has_errors());
+    assert_eq!(bad_index.diagnostics[0].code.as_deref(), Some("E0311"));
+
+    // Valid usage when container itself lives inside the same arena scope
+    let ok_local = check(
+        r#"
+type Node {
+    id: i64
+}
+with arena as a {
+    local_list := []
+    p := a.alloc(Node, 1)
+    local_list.push(p)
+}
+"#,
+        CheckOptions::default(),
+    );
+    assert!(!ok_local.has_errors(), "{:?}", ok_local.diagnostics);
 }
 
 #[test]

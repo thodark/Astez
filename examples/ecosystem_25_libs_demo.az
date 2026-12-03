@@ -31,7 +31,12 @@ from termaz import progress_bar, format_bytes_human
 // 1. bioaz
 prot := translate("ATGGCCATTGTAATGGGCCGCTGAAAGGGTGCCCGATAG")
 assert(prot == "MAIVMGR", "bioaz translate")
-assert(egfr_ckd_epi_2021(1.0, 40.0, true) > 70.0, "bioaz eGFR")
+mut egfr_val := 0.0
+match egfr_ckd_epi_2021(1.0, 40.0, true) {
+    Ok(v) => { egfr_val = v }
+    Err(e) => { assert(false, e) }
+}
+assert(egfr_val > 70.0, "bioaz eGFR")
 
 // 2. chemaz
 mw := molar_mass("C8H10N4O2")

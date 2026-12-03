@@ -32,6 +32,7 @@ pub fn disassemble_module(module: &CompiledModule) -> String {
 fn fmt_const(c: &Constant) -> String {
     match c {
         Constant::Int(v) => v.to_string(),
+        Constant::UInt(v) => format!("{}u", v),
         Constant::Float(v) => v.to_string(),
         Constant::Bool(v) => v.to_string(),
         Constant::Nil => "nil".to_string(),

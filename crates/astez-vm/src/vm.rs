@@ -479,7 +479,12 @@ impl Vm {
             )));
         };
 
-        match self.heap.get(id).clone() {
+        let obj_val = self
+            .heap
+            .try_get(id)
+            .cloned()
+            .ok_or_else(|| RuntimeError::new("use-after-free: arena object was reclaimed on scope exit"))?;
+        match obj_val {
             HeapObj::NativeFn(nf) => (nf.func)(self, args),
             HeapObj::BoundMethod { receiver, method } => {
                 let mut full_args = Vec::with_capacity(args.len() + 1);
@@ -561,7 +566,12 @@ impl Vm {
             return Err(RuntimeError::new("named call target is not callable"));
         };
 
-        match self.heap.get(id).clone() {
+        let obj_val = self
+            .heap
+            .try_get(id)
+            .cloned()
+            .ok_or_else(|| RuntimeError::new("use-after-free: arena object was reclaimed on scope exit"))?;
+        match obj_val {
             HeapObj::TypeDef {
                 name,
                 field_names,
@@ -651,6 +661,7 @@ impl Vm {
     fn constant_to_value(&mut self, constant: &Constant) -> Value {
         match constant {
             Constant::Int(v) => self.heap.make_int(*v),
+            Constant::UInt(v) => self.heap.make_uint(*v),
             Constant::Float(v) => Value::float(*v),
             Constant::Bool(b) => Value::bool(*b),
             Constant::Nil => Value::NIL,
@@ -771,7 +782,9 @@ impl Vm {
                 OpCode::AddImm => {
                     let lv = self.stack[base + instr.b() as usize];
                     let imm = instr.c() as i8 as i64;
-                    let res = if let Some(a) = self.heap.as_int(lv) {
+                    let res = if let Some(u) = self.heap.as_uint(lv) {
+                        self.heap.make_uint(u.wrapping_add(imm as u64))
+                    } else if let Some(a) = self.heap.as_int(lv) {
                         Value::try_int(a.wrapping_add(imm))
                             .unwrap_or_else(|| self.heap.make_int(a.wrapping_add(imm)))
                     } else if let Some(a) = self.heap.as_number_f64(lv) {
@@ -784,7 +797,9 @@ impl Vm {
                 OpCode::SubImm => {
                     let lv = self.stack[base + instr.b() as usize];
                     let imm = instr.c() as i8 as i64;
-                    let res = if let Some(a) = self.heap.as_int(lv) {
+                    let res = if let Some(u) = self.heap.as_uint(lv) {
+                        self.heap.make_uint(u.wrapping_sub(imm as u64))
+                    } else if let Some(a) = self.heap.as_int(lv) {
                         Value::try_int(a.wrapping_sub(imm))
                             .unwrap_or_else(|| self.heap.make_int(a.wrapping_sub(imm)))
                     } else if let Some(a) = self.heap.as_number_f64(lv) {
@@ -799,8 +814,8 @@ impl Vm {
                 OpCode::LtImm => {
                     let lv = self.stack[base + instr.b() as usize];
                     let imm = instr.c() as i8 as i64;
-                    let cmp = if let Some(a) = self.heap.as_int(lv) {
-                        a < imm
+                    let cmp = if let Some(a) = self.heap.as_i128(lv) {
+                        a < imm as i128
                     } else if let Some(a) = self.heap.as_number_f64(lv) {
                         a < imm as f64
                     } else {
@@ -811,8 +826,8 @@ impl Vm {
                 OpCode::LeImm => {
                     let lv = self.stack[base + instr.b() as usize];
                     let imm = instr.c() as i8 as i64;
-                    let cmp = if let Some(a) = self.heap.as_int(lv) {
-                        a <= imm
+                    let cmp = if let Some(a) = self.heap.as_i128(lv) {
+                        a <= imm as i128
                     } else if let Some(a) = self.heap.as_number_f64(lv) {
                         a <= imm as f64
                     } else {
@@ -823,7 +838,13 @@ impl Vm {
                 OpCode::Add => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
+                    let res = if self.heap.as_uint(lv).is_some() || self.heap.as_uint(rv).is_some() {
+                        if let (Some(a), Some(b)) = (self.heap.as_i128(lv), self.heap.as_i128(rv)) {
+                            self.heap.make_uint((a as u64).wrapping_add(b as u64))
+                        } else {
+                            return Err(RuntimeError::new("cannot add `u64` and non-integer"));
+                        }
+                    } else if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         Value::try_int(a.wrapping_add(b))
                             .unwrap_or_else(|| self.heap.make_int(a.wrapping_add(b)))
                     } else if let (Some(a), Some(b)) =
@@ -848,7 +869,13 @@ impl Vm {
                 OpCode::Sub => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
+                    let res = if self.heap.as_uint(lv).is_some() || self.heap.as_uint(rv).is_some() {
+                        if let (Some(a), Some(b)) = (self.heap.as_i128(lv), self.heap.as_i128(rv)) {
+                            self.heap.make_uint((a as u64).wrapping_sub(b as u64))
+                        } else {
+                            return Err(RuntimeError::new("cannot subtract `u64` and non-integer"));
+                        }
+                    } else if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         Value::try_int(a.wrapping_sub(b))
                             .unwrap_or_else(|| self.heap.make_int(a.wrapping_sub(b)))
                     } else if let (Some(a), Some(b)) =
@@ -867,7 +894,13 @@ impl Vm {
                 OpCode::Mul => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
+                    let res = if self.heap.as_uint(lv).is_some() || self.heap.as_uint(rv).is_some() {
+                        if let (Some(a), Some(b)) = (self.heap.as_i128(lv), self.heap.as_i128(rv)) {
+                            self.heap.make_uint((a as u64).wrapping_mul(b as u64))
+                        } else {
+                            return Err(RuntimeError::new("cannot multiply `u64` and non-integer"));
+                        }
+                    } else if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         self.heap.make_int(a.wrapping_mul(b))
                     } else if let (Some(a), Some(b)) =
                         (self.heap.as_number_f64(lv), self.heap.as_number_f64(rv))
@@ -885,11 +918,20 @@ impl Vm {
                 OpCode::Div => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
+                    let res = if self.heap.as_uint(lv).is_some() || self.heap.as_uint(rv).is_some() {
+                        let (Some(a), Some(b)) = (self.heap.as_i128(lv), self.heap.as_i128(rv)) else {
+                            return Err(RuntimeError::new("cannot divide non-numeric value"));
+                        };
+                        let ub = b as u64;
+                        if ub == 0 {
+                            return Err(RuntimeError::new("division by zero"));
+                        }
+                        self.heap.make_uint((a as u64) / ub)
+                    } else if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         if b == 0 {
                             return Err(RuntimeError::new("division by zero"));
                         }
-                        self.heap.make_int(a / b)
+                        self.heap.make_int(a.wrapping_div(b))
                     } else if let (Some(a), Some(b)) =
                         (self.heap.as_number_f64(lv), self.heap.as_number_f64(rv))
                     {
@@ -903,14 +945,61 @@ impl Vm {
                     };
                     self.stack[base + instr.a() as usize] = res;
                 }
+                OpCode::IntDiv => {
+                    let lv = self.stack[base + instr.b() as usize];
+                    let rv = self.stack[base + instr.c() as usize];
+                    let res = if self.heap.as_uint(lv).is_some() || self.heap.as_uint(rv).is_some() {
+                        let (Some(a), Some(b)) = (self.heap.as_i128(lv), self.heap.as_i128(rv)) else {
+                            return Err(RuntimeError::new("cannot divide non-numeric value"));
+                        };
+                        let ub = b as u64;
+                        if ub == 0 {
+                            return Err(RuntimeError::new("division by zero"));
+                        }
+                        self.heap.make_uint((a as u64) / ub)
+                    } else if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
+                        if b == 0 {
+                            return Err(RuntimeError::new("division by zero"));
+                        }
+                        let mut q = a.wrapping_div(b);
+                        let r = a.wrapping_rem(b);
+                        if r != 0 && ((a ^ b) < 0) {
+                            q = q.wrapping_sub(1);
+                        }
+                        self.heap.make_int(q)
+                    } else if let (Some(a), Some(b)) =
+                        (self.heap.as_number_f64(lv), self.heap.as_number_f64(rv))
+                    {
+                        if b == 0.0 {
+                            return Err(RuntimeError::new("division by zero"));
+                        }
+                        self.heap.make_int((a / b).floor() as i64)
+                    } else {
+                        return Err(RuntimeError::new(format!(
+                            "cannot integer-divide `{}` by `{}`",
+                            self.heap.type_name(lv),
+                            self.heap.type_name(rv)
+                        )));
+                    };
+                    self.stack[base + instr.a() as usize] = res;
+                }
                 OpCode::Mod => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let res = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
+                    let res = if self.heap.as_uint(lv).is_some() || self.heap.as_uint(rv).is_some() {
+                        let (Some(a), Some(b)) = (self.heap.as_i128(lv), self.heap.as_i128(rv)) else {
+                            return Err(RuntimeError::new("invalid operands for `%`"));
+                        };
+                        let ub = b as u64;
+                        if ub == 0 {
+                            return Err(RuntimeError::new("modulo by zero"));
+                        }
+                        self.heap.make_uint((a as u64) % ub)
+                    } else if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
                         if b == 0 {
                             return Err(RuntimeError::new("modulo by zero"));
                         }
-                        self.heap.make_int(a % b)
+                        self.heap.make_int(a.wrapping_rem(b))
                     } else if let (Some(a), Some(b)) =
                         (self.heap.as_number_f64(lv), self.heap.as_number_f64(rv))
                     {
@@ -940,8 +1029,10 @@ impl Vm {
                 }
                 OpCode::Neg => {
                     let v = self.stack[base + instr.b() as usize];
-                    let res = if let Some(i) = self.heap.as_int(v) {
-                        self.heap.make_int(-i)
+                    let res = if let Some(u) = self.heap.as_uint(v) {
+                        self.heap.make_int((u as i64).wrapping_neg())
+                    } else if let Some(i) = self.heap.as_int(v) {
+                        self.heap.make_int(i.wrapping_neg())
                     } else if let Some(f) = v.as_float() {
                         Value::float(-f)
                     } else {
@@ -955,11 +1046,15 @@ impl Vm {
                 }
                 OpCode::BitNot => {
                     let v = self.stack[base + instr.b() as usize];
-                    let i = self
-                        .heap
-                        .as_int(v)
-                        .ok_or_else(|| RuntimeError::new("`~` expects an integer"))?;
-                    self.stack[base + instr.a() as usize] = self.heap.make_int(!i);
+                    if let Some(u) = self.heap.as_uint(v) {
+                        self.stack[base + instr.a() as usize] = self.heap.make_uint(!u);
+                    } else {
+                        let i = self
+                            .heap
+                            .as_int(v)
+                            .ok_or_else(|| RuntimeError::new("`~` expects an integer"))?;
+                        self.stack[base + instr.a() as usize] = self.heap.make_int(!i);
+                    }
                 }
                 OpCode::BitAnd
                 | OpCode::BitOr
@@ -968,18 +1063,37 @@ impl Vm {
                 | OpCode::Shr => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) else {
-                        return Err(RuntimeError::new("bitwise operators expect integers"));
-                    };
-                    let out = match op {
-                        OpCode::BitAnd => a & b,
-                        OpCode::BitOr => a | b,
-                        OpCode::BitXor => a ^ b,
-                        OpCode::Shl => a.wrapping_shl(b as u32),
-                        OpCode::Shr => a.wrapping_shr(b as u32),
-                        _ => unreachable!(),
-                    };
-                    self.stack[base + instr.a() as usize] = self.heap.make_int(out);
+                    if self.heap.as_uint(lv).is_some() || self.heap.as_uint(rv).is_some() {
+                        let (Some(a), Some(b)) = (self.heap.as_i128(lv), self.heap.as_i128(rv))
+                        else {
+                            return Err(RuntimeError::new("bitwise operators expect integers"));
+                        };
+                        let ua = a as u64;
+                        let ub = b as u64;
+                        let out = match op {
+                            OpCode::BitAnd => ua & ub,
+                            OpCode::BitOr => ua | ub,
+                            OpCode::BitXor => ua ^ ub,
+                            OpCode::Shl => ua.wrapping_shl(ub as u32),
+                            OpCode::Shr => ua.wrapping_shr(ub as u32),
+                            _ => unreachable!(),
+                        };
+                        self.stack[base + instr.a() as usize] = self.heap.make_uint(out);
+                    } else {
+                        let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv))
+                        else {
+                            return Err(RuntimeError::new("bitwise operators expect integers"));
+                        };
+                        let out = match op {
+                            OpCode::BitAnd => a & b,
+                            OpCode::BitOr => a | b,
+                            OpCode::BitXor => a ^ b,
+                            OpCode::Shl => a.wrapping_shl(b as u32),
+                            OpCode::Shr => a.wrapping_shr(b as u32),
+                            _ => unreachable!(),
+                        };
+                        self.stack[base + instr.a() as usize] = self.heap.make_int(out);
+                    }
                 }
                 OpCode::Eq => {
                     let lv = self.stack[base + instr.b() as usize];
@@ -996,7 +1110,7 @@ impl Vm {
                 OpCode::Lt | OpCode::Le | OpCode::Gt | OpCode::Ge => {
                     let lv = self.stack[base + instr.b() as usize];
                     let rv = self.stack[base + instr.c() as usize];
-                    let cmp = if let (Some(a), Some(b)) = (self.heap.as_int(lv), self.heap.as_int(rv)) {
+                    let cmp = if let (Some(a), Some(b)) = (self.heap.as_i128(lv), self.heap.as_i128(rv)) {
                         match op {
                             OpCode::Lt => a < b,
                             OpCode::Le => a <= b,
@@ -1064,10 +1178,10 @@ impl Vm {
                     let callee = self.stack[call_slot];
 
                     if let Some(id) = callee.as_obj() {
-                        if let HeapObj::Closure {
+                        if let Some(HeapObj::Closure {
                             proto_idx: child_proto,
                             ..
-                        } = self.heap.get(id)
+                        }) = self.heap.try_get(id)
                         {
                             let child_proto = *child_proto;
                             let p = &self.protos[child_proto];
@@ -1121,7 +1235,10 @@ impl Vm {
                 OpCode::UnwrapOrReturn => {
                     let val = self.stack[base + instr.b() as usize];
                     if let Some(id) = val.as_obj() {
-                        match self.heap.get(id) {
+                        let obj = self.heap.try_get(id).ok_or_else(|| {
+                            RuntimeError::new("use-after-free: arena object was reclaimed on scope exit")
+                        })?;
+                        match obj {
                             HeapObj::ResultOk(inner) => {
                                 self.stack[base + instr.a() as usize] = *inner;
                             }
@@ -1358,7 +1475,10 @@ impl Vm {
                     };
                     let expected_tag = expected_tag.as_str();
                     let matched = if let Some(id) = val.as_obj() {
-                        match self.heap.get(id) {
+                        let obj = self.heap.try_get(id).ok_or_else(|| {
+                            RuntimeError::new("use-after-free: arena object was reclaimed on scope exit")
+                        })?;
+                        match obj {
                             HeapObj::EnumVariant { tag, .. } => {
                                 tag == expected_tag
                                     || tag.ends_with(&format!(".{}", expected_tag))
@@ -1379,16 +1499,22 @@ impl Vm {
                 OpCode::GetVariantField => {
                     let val = self.stack[base + instr.b() as usize];
                     let idx = instr.c() as usize;
-                    let field = val
-                        .as_obj()
-                        .and_then(|id| match self.heap.get(id) {
-                            HeapObj::EnumVariant { fields, .. } => fields.get(idx).copied(),
-                            HeapObj::ResultOk(inner) | HeapObj::ResultErr(inner) if idx == 0 => {
-                                Some(*inner)
+                    let field = if let Some(id) = val.as_obj() {
+                        let obj = self.heap.try_get(id).ok_or_else(|| {
+                            RuntimeError::new("use-after-free: arena object was reclaimed on scope exit")
+                        })?;
+                        match obj {
+                            HeapObj::EnumVariant { fields, .. } => {
+                                fields.get(idx).copied().unwrap_or(Value::NIL)
                             }
-                            _ => None,
-                        })
-                        .unwrap_or(Value::NIL);
+                            HeapObj::ResultOk(inner) | HeapObj::ResultErr(inner) if idx == 0 => {
+                                *inner
+                            }
+                            _ => Value::NIL,
+                        }
+                    } else {
+                        Value::NIL
+                    };
                     self.stack[base + instr.a() as usize] = field;
                 }
                 OpCode::ArenaEnter => {
@@ -1409,7 +1535,11 @@ impl Vm {
                 self.heap.type_name(obj)
             )));
         };
-        match self.heap.get(id) {
+        let obj_val = self
+            .heap
+            .try_get(id)
+            .ok_or_else(|| RuntimeError::new("use-after-free: arena object was reclaimed on scope exit"))?;
+        match obj_val {
             HeapObj::List(xs) | HeapObj::Tuple(xs) => {
                 let raw = self
                     .heap
@@ -1453,13 +1583,17 @@ impl Vm {
         let Some(id) = obj.as_obj() else {
             return Err(RuntimeError::new("cannot assign index on non-collection"));
         };
-        match self.heap.get(id) {
+        let obj_val = self
+            .heap
+            .try_get(id)
+            .ok_or_else(|| RuntimeError::new("use-after-free: arena object was reclaimed on scope exit"))?;
+        match obj_val {
             HeapObj::List(_) => {
                 let raw = self
                     .heap
                     .as_int(idx)
                     .ok_or_else(|| RuntimeError::new("list index must be an integer"))?;
-                if let HeapObj::List(xs) = self.heap.get_mut(id) {
+                if let Some(HeapObj::List(xs)) = self.heap.try_get_mut(id) {
                     let len = xs.len() as i64;
                     let real = if raw < 0 { len + raw } else { raw };
                     if real < 0 || real >= len {
@@ -1492,7 +1626,12 @@ impl Vm {
             )));
         };
 
-        match self.heap.get(id).clone() {
+        let obj_val = self
+            .heap
+            .try_get(id)
+            .cloned()
+            .ok_or_else(|| RuntimeError::new("use-after-free: arena object was reclaimed on scope exit"))?;
+        match obj_val {
             HeapObj::Channel(ch) => match field {
                 "send" => Ok(self.bind_native(obj, "chan.send", stdlib::chan_send)),
                 "recv" => Ok(self.bind_native(obj, "chan.recv", stdlib::chan_recv)),
@@ -1624,7 +1763,12 @@ impl Vm {
         let Some(id) = obj.as_obj() else {
             return Err(RuntimeError::new("cannot set field on primitive value"));
         };
-        match self.heap.get(id).clone() {
+        let obj_val = self
+            .heap
+            .try_get(id)
+            .cloned()
+            .ok_or_else(|| RuntimeError::new("use-after-free: arena object was reclaimed on scope exit"))?;
+        match obj_val {
             HeapObj::Instance { type_id, .. } => {
                 let (pos, type_name) = match self.heap.get(type_id) {
                     HeapObj::TypeDef {

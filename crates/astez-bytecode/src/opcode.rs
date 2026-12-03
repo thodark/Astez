@@ -22,6 +22,7 @@ pub enum OpCode {
     Sub = 12,    // ABC: R[A] = R[B] - R[C]
     Mul = 13,    // ABC: R[A] = R[B] * R[C]
     Div = 14,    // ABC: R[A] = R[B] / R[C]
+    IntDiv = 70, // ABC: R[A] = floor_div(R[B], R[C]) -> i64/u64
     Mod = 15,    // ABC: R[A] = R[B] % R[C]
     Pow = 16,    // ABC: R[A] = R[B] ** R[C]
     Neg = 17,    // ABC: R[A] = -R[B]
@@ -167,6 +168,7 @@ impl OpCode {
             67 => Self::BindMethodReg,
             68 => Self::MakeEnumReg,
             69 => Self::MatchVariantReg,
+            70 => Self::IntDiv,
             _ => return None,
         })
     }
@@ -243,6 +245,7 @@ impl OpCode {
             Self::BindMethodReg => "BIND_METHOD_REG",
             Self::MakeEnumReg => "MAKE_ENUM_REG",
             Self::MatchVariantReg => "MATCH_VARIANT_REG",
+            Self::IntDiv => "INT_DIV",
         }
     }
 }

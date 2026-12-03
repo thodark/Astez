@@ -15,6 +15,7 @@ You are writing **Astez** (`.az`), a curly-brace, semicolon-free general-purpose
 | `x => x * 2` or `\|x\| x * 2` | `x -> x * 2` or `(a, b) -> { ... }` (`=>` is ONLY for `match` arms!) |
 | `struct Foo` / `impl Foo` | `type Foo { x: f64, y: f64 }` and `on Foo { fn ... }` |
 | `&&` / `\|\|` / `!cond` | `and` / `or` / `not cond` (postfix `!` is Result unwrap/try!) |
+| `a // b` (Python floor div) | `a div b` (`//` is ALWAYS a line comment!) |
 | `result?` (Rust try) | `result!` (Astez uses postfix `!` to unwrap `Ok` or early-return `Err`) |
 | `None` / `null` / `undefined` | `nil` |
 | `{}` for an empty map | `#{}` or `#{ "k": 1 }` (`{}` alone is an empty block; `#{ ... }` is always a Map!) |
@@ -28,8 +29,11 @@ You are writing **Astez** (`.az`), a curly-brace, semicolon-free general-purpose
 
 ### Variables, Comments, Strings & Operators
 ```astez
-// Line comment    /* Nested /* block */ comment */
+// Line comment (`//` is comment only; use `div` for floor integer division)
+/* Nested /* block */ comment */
 x := 42                  // immutable
+big_u64 := 18446744073709551615 // u64 literals up to u64::MAX supported
+q := 10 div 3            // 3 (floor integer division; -7 div 2 == -4)
 mut count: i64 := 0      // mutable with optional static type
 count += 1
 (a, b) := (10, 20)       // tuple destructuring
@@ -164,7 +168,8 @@ extern "C" fn puts(s: ptr<u8>) -> i32
 - **`fs`:** `fs.open(path) -> File ! str` (`.read_line()`, `.close()`), `fs.read_text(path)` / `fs.read(path)`, `fs.write_text(path, content)` / `fs.write(path, content)`, `fs.exists(path)`, `fs.list_dir(path)`, `fs.mkdir(path)`, `fs.remove(path)`
 - **`math`:** `math.sqrt`, `math.abs`, `math.pow`, `math.sin`, `math.cos`, `math.log`, `math.log2`, `math.log10`, `math.exp`, `math.floor`, `math.ceil`, `math.min`, `math.max`, `math.pi` / `math.PI`, `math.e` / `math.E`
 - **`time`:** `time.now() -> f64`, `time.ms() -> i64` (alias `time.now_ms()`), `time.sleep(ms: i64)`
-- **Libraries & Packages:** Place reusable libraries in `libs/<pkg>/` (`src/mod.az`) or `[dependencies]` in `az.toml`; scaffold with `vyloz new --lib <name>`. Built-in bioinformatics library: `bioaz` (`bioaz.seq`, `bioaz.fastq`, `bioaz.kmer`, `bioaz.align`, `bioaz.clinical`).
+- **Libraries & Packages:** Place reusable libraries in `libs/<pkg>/` (`src/mod.az`) or `[dependencies]` in `az.toml`; scaffold with `vyloz new --lib <name>`. Built-in bioinformatics library: `bioaz` (`bioaz.seq`, `bioaz.fastq`, `bioaz.kmer`, `bioaz.align`, `bioaz.clinical` — clinical functions validate finite/physiological bounds and return `f64 ! str` / `i64 ! str`).
+- **Entrypoint:** If a top-level `fn main()` exists and is not called explicitly at top level, both VM and Native AOT execute `main()` once automatically.
 
 ---
 
@@ -173,6 +178,6 @@ extern "C" fn puts(s: ptr<u8>) -> i32
 **ALWAYS verify generated `.az` code using the compiler-in-the-loop workflow:**
 1. `vyloz check <file.az>` — fast static syntax, gradual type, and ownership check (fix any `E0xxx` diagnostics immediately).
 2. `vyloz run <file.az>` — execute on the Register VM (supports dynamic typing, JSON, HTTP, OS, FS, multi-file imports, multi-threading, GC).
-3. `vyloz test [file_or_dir]` — runs all `fn test_*()` functions.
+3. `vyloz test [--aot | --both] [file_or_dir]` — runs all `fn test_*()` functions on the VM, Native AOT (`--aot`), or both backends with output parity verification (`--both`).
 4. `vyloz build --release [--native-cpu] [-l <lib>] <file.az> -o app.exe` — AOT-compiles via GCC, Clang, or MSVC `cl.exe` to a tiny standalone native binary (supports `i64`/`u8`/`u32`/`u64`/`f64`/`bool`/`str`, `type`/`on`, `enum`/`match`, `with arena`, typed `List<T>`, `Map<K, V>`, `File` streaming, `Result !`, `??`, `|>`, `spawn`/`chan`, and `extern "C"`).
 5. `vyloz fmt <file.az>` — canonically formats `.az` source.

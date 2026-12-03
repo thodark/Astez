@@ -1,0 +1,268 @@
+// GeneScope Variants — Smith-Waterman alignment, SNP calling & clinical consequence annotation
+
+from bioaz.seq import Orf, find_orfs, translate
+from bioaz.align import AlignmentResult, SnpCall, smith_waterman, call_snps, ti_tv_ratio
+from csvaz import encode_csv_row
+from decoder import sanitize_dna, aa_three_letter, aa_class_name, sort_orfs_desc
+
+pub type AnnotatedVariant {
+    pub contig: str
+    pub pos1: i64
+    pub ref_base: str
+    pub alt_base: str
+    pub kind: str
+    pub codon_change: str
+    pub protein_change: str
+    pub effect: str
+    pub severity: str
+    pub biochem_shift: str
+}
+
+pub type CompareSummary {
+    pub contig: str
+    pub ref_len: i64
+    pub sample_len: i64
+    pub sw_score: i64
+    pub sw_matches: i64
+    pub sw_identity_pct: f64
+    pub total_snps: i64
+    pub ti_count: i64
+    pub tv_count: i64
+    pub ti_tv: f64
+    pub nonsense_count: i64
+    pub missense_count: i64
+    pub synonymous_count: i64
+    pub noncoding_count: i64
+    pub align_ref: str
+    pub align_mid: str
+    pub align_qry: str
+    pub variants: List<AnnotatedVariant>
+}
+
+fn build_visual_window(ref_dna: str, qry_dna: str, snps: List<SnpCall>) -> List<str> {
+    n := if ref_dna.byte_len < qry_dna.byte_len { ref_dna.byte_len } else { qry_dna.byte_len }
+    if n == 0 {
+        return ["", "", ""]
+    }
+    mut center: i64 := 0
+    if snps.len > 0 {
+        center = snps[0].pos
+    }
+    mut start := center - 20
+    if start < 0 { start = 0 }
+    mut end := start + 64
+    if end > n {
+        end = n
+        start = end - 64
+        if start < 0 { start = 0 }
+    }
+
+    r_win := ref_dna.slice(start, end)
+    q_win := qry_dna.slice(start, end)
+    mid_buf: List<u8> := []
+    for i in start..end {
+        rb := ref_dna.byte_at(i)
+        qb := qry_dna.byte_at(i)
+        if rb == qb {
+            mid_buf.push(124)
+        } else {
+            // Purine/pyrimidine transition = ':' (58), transversion = '.' (46)
+            is_r_pu := rb == 65 or rb == 71
+            is_q_pu := qb == 65 or qb == 71
+            if is_r_pu == is_q_pu {
+                mid_buf.push(58)
+            } else {
+                mid_buf.push(46)
+            }
+        }
+    }
+    [r_win, bytes_to_str(mid_buf), q_win]
+}
+
+pub fn compare_gene(contig: str, raw_ref: str, raw_sample: str) -> CompareSummary {
+    ref_dna := sanitize_dna(raw_ref)
+    qry_dna := sanitize_dna(raw_sample)
+
+    aln := smith_waterman(qry_dna, ref_dna)
+    snps := call_snps(ref_dna, qry_dna)
+    ratio := ti_tv_ratio(snps)
+
+    mut ti_cnt: i64 := 0
+    mut tv_cnt: i64 := 0
+    for s in snps {
+        if s.is_transition { ti_cnt += 1 } else { tv_cnt += 1 }
+    }
+
+    // Locate main forward ORF as coding frame reference (fallback min_aa=3 for short amplicons)
+    mut raw_orfs := find_orfs(ref_dna, 15)
+    if raw_orfs.len == 0 {
+        raw_orfs = find_orfs(ref_dna, 3)
+    }
+    all_orfs := sort_orfs_desc(raw_orfs)
+    mut orf_start: i64 := 0
+    mut orf_end: i64 := ref_dna.byte_len
+    mut has_orf := false
+    for o in all_orfs {
+        if o.strand == 1 {
+            orf_start = o.start
+            orf_end = o.end
+            has_orf = true
+            break
+        }
+    }
+    if not has_orf and all_orfs.len > 0 {
+        orf_start = 0
+        orf_end = ref_dna.byte_len
+    }
+
+    min_len := if ref_dna.byte_len < qry_dna.byte_len { ref_dna.byte_len } else { qry_dna.byte_len }
+    variants: List<AnnotatedVariant> := []
+    mut n_non: i64 := 0
+    mut n_mis: i64 := 0
+    mut n_syn: i64 := 0
+    mut n_nc: i64 := 0
+
+    for s in snps {
+        rb_str := chr(s.ref_base)
+        ab_str := chr(s.alt_base)
+        kind := if s.is_transition { "Transition" } else { "Transversion" }
+
+        in_cds := has_orf and s.pos >= orf_start and s.pos < orf_end
+        if not in_cds {
+            n_nc += 1
+            variants.push(AnnotatedVariant(
+                contig,
+                s.pos + 1,
+                rb_str,
+                ab_str,
+                kind,
+                "-",
+                "non-coding",
+                "NON_CODING",
+                "LOW",
+                "Flanking/UTR"
+            ))
+            continue
+        }
+
+        cds_offset := s.pos - orf_start
+        codon_idx := cds_offset / 3
+        codon_base := orf_start + codon_idx * 3
+        if codon_base + 3 > min_len {
+            n_nc += 1
+            variants.push(AnnotatedVariant(
+                contig,
+                s.pos + 1,
+                rb_str,
+                ab_str,
+                kind,
+                "-",
+                "partial-codon",
+                "NON_CODING",
+                "LOW",
+                "Truncated boundary"
+            ))
+            continue
+        }
+
+        ref_codon := ref_dna.slice(codon_base, codon_base + 3)
+        alt_codon := qry_dna.slice(codon_base, codon_base + 3)
+        ref_aa := translate(ref_codon, false)
+        alt_aa := translate(alt_codon, false)
+        r_code := ref_aa.byte_at(0)
+        a_code := alt_aa.byte_at(0)
+
+        codon_num := codon_idx + 1
+        hgvs_p := "p." + aa_three_letter(r_code) + str(codon_num) + aa_three_letter(a_code)
+        c_chg := ref_codon + ">" + alt_codon
+
+        mut eff := "MISSENSE"
+        mut sev := "MODERATE"
+        mut shift := aa_class_name(r_code) + " -> " + aa_class_name(a_code)
+
+        if r_code == a_code {
+            eff = "SYNONYMOUS"
+            sev = "LOW"
+            shift = "No AA change (" + aa_class_name(r_code) + ")"
+            n_syn += 1
+        } elif codon_num == 1 and r_code == 77 {
+            eff = "START_LOST"
+            sev = "HIGH"
+            shift = "Initiation Met disrupted"
+            n_non += 1
+        } elif a_code == 42 and r_code != 42 {
+            eff = "NONSENSE"
+            sev = "HIGH"
+            shift = "Premature Stop (*)"
+            n_non += 1
+        } elif r_code == 42 and a_code != 42 {
+            eff = "STOP_LOST"
+            sev = "HIGH"
+            shift = "Readthrough beyond Stop"
+            n_non += 1
+        } else {
+            n_mis += 1
+        }
+
+        variants.push(AnnotatedVariant(
+            contig,
+            s.pos + 1,
+            rb_str,
+            ab_str,
+            kind,
+            c_chg,
+            hgvs_p,
+            eff,
+            sev,
+            shift
+        ))
+    }
+
+    win := build_visual_window(ref_dna, qry_dna, snps)
+    CompareSummary(
+        contig,
+        ref_dna.byte_len,
+        qry_dna.byte_len,
+        aln.score,
+        aln.matches,
+        aln.identity_pct,
+        snps.len,
+        ti_cnt,
+        tv_cnt,
+        ratio,
+        n_non,
+        n_mis,
+        n_syn,
+        n_nc,
+        win[0],
+        win[1],
+        win[2],
+        variants
+    )
+}
+
+pub fn variants_to_csv(summaries: List<CompareSummary>) -> str {
+    lines: List<str> := []
+    lines.push(encode_csv_row(["contig", "pos1", "ref", "alt", "type", "codon", "hgvs_p", "effect", "severity", "biochem_shift"]))
+    for s in summaries {
+        for v in s.variants {
+            lines.push(encode_csv_row([
+                v.contig,
+                str(v.pos1),
+                v.ref_base,
+                v.alt_base,
+                v.kind,
+                v.codon_change,
+                v.protein_change,
+                v.effect,
+                v.severity,
+                v.biochem_shift
+            ]))
+        }
+    }
+    mut out := ""
+    for ln in lines {
+        out = out + ln + "\n"
+    }
+    out
+}

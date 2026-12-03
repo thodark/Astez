@@ -91,6 +91,10 @@ impl<'a> Parser<'a> {
                 self.bump();
                 self.maybe_range_pattern(Literal::Int(v), tok.span)
             }
+            TokenKind::UIntLit(v) => {
+                self.bump();
+                self.maybe_range_pattern(Literal::UInt(v), tok.span)
+            }
             TokenKind::Minus => {
                 self.bump();
                 let next = self.current().clone();

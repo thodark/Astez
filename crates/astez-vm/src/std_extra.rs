@@ -415,9 +415,13 @@ fn stringify_value(
         return Ok(());
     }
     if let Some(id) = val.as_obj() {
-        match heap.get(id) {
+        let obj = heap
+            .try_get(id)
+            .ok_or_else(|| RuntimeError::new("use-after-free: arena object was reclaimed on scope exit"))?;
+        match obj {
             HeapObj::Str(s) => json_escape_into(s, out),
             HeapObj::BigInt(i) => out.push_str(&i.to_string()),
+            HeapObj::BigUInt(u) => out.push_str(&u.to_string()),
             HeapObj::List(xs) | HeapObj::Tuple(xs) => {
                 out.push('[');
                 for (i, &x) in xs.iter().enumerate() {

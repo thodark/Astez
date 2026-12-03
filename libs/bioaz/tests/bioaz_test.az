@@ -79,15 +79,60 @@ fn test_fasta_fastq_streaming() {
     assert(qc.q30_bases == 8, "8 Q30 bases")
 }
 
+fn unwrap_f64(r: f64 ! str) -> f64 {
+    mut out := 0.0
+    match r {
+        Ok(v) => { out = v }
+        Err(e) => { assert(false, e) }
+    }
+    out
+}
+
 fn test_clinical_formulas() {
-    assert(bmi(70.0, 1.75) > 22.8 and bmi(70.0, 1.75) < 22.9, "BMI")
-    assert(map_bp(120.0, 80.0) > 93.3 and map_bp(120.0, 80.0) < 93.4, "MAP")
-    egfr := egfr_ckd_epi_2021(1.0, 40.0, true)
+    b := unwrap_f64(bmi(70.0, 1.75))
+    assert(b > 22.8 and b < 22.9, "BMI")
+    m := unwrap_f64(map_bp(120.0, 80.0))
+    assert(m > 93.3 and m < 93.4, "MAP")
+    egfr := unwrap_f64(egfr_ckd_epi_2021(1.0, 40.0, true))
     assert(egfr > 70.0 and egfr < 85.0, "2021 CKD-EPI eGFR")
-    assert(qtc_bazett(400.0, 1.0) == 400.0, "QTc Bazett at 60bpm")
-    assert(qtc_fridericia(400.0, 1.0) == 400.0, "QTc Fridericia at 60bpm")
-    c_half := pk_one_compartment(100.0, 4.0, 4.0)
+    assert(unwrap_f64(qtc_bazett(400.0, 1.0)) == 400.0, "QTc Bazett at 60bpm")
+    assert(unwrap_f64(qtc_fridericia(400.0, 1.0)) == 400.0, "QTc Fridericia at 60bpm")
+    c_half := unwrap_f64(pk_one_compartment(100.0, 4.0, 4.0))
     assert(c_half > 49.99 and c_half < 50.01, "1 half-life -> 50%")
-    assert(news2_score(16, 98, false, 120, 75, 37.0, true) == 0, "normal vitals -> NEWS2 = 0")
-    assert(log2_fold_change(7.0, 1.0, 1.0) == 2.0, "log2((7+1)/(1+1)) = 2.0")
+
+    mut n2 := -1
+    match news2_score(16, 98, false, 120, 75, 37.0, true) {
+        Ok(s) => { n2 = s }
+        Err(e) => { assert(false, e) }
+    }
+    assert(n2 == 0, "normal vitals -> NEWS2 = 0")
+    assert(unwrap_f64(log2_fold_change(7.0, 1.0, 1.0)) == 2.0, "log2((7+1)/(1+1)) = 2.0")
+
+    // Safety validation regressions: NaN / zero / negative inputs must fail cleanly, never score as 0
+    mut nan_news2_err := false
+    match news2_score(16, 98, false, 120, 75, 0.0 / 0.0, true) {
+        Ok(_) => {}
+        Err(_) => { nan_news2_err = true }
+    }
+    assert(nan_news2_err, "NEWS2 rejects NaN temp_c")
+
+    mut bad_bmi_zero := false
+    match bmi(70.0, 0.0) { Ok(_) => {}, Err(_) => { bad_bmi_zero = true } }
+    assert(bad_bmi_zero, "BMI rejects zero height")
+
+    mut bad_bmi_neg := false
+    match bmi(70.0, -1.75) { Ok(_) => {}, Err(_) => { bad_bmi_neg = true } }
+    assert(bad_bmi_neg, "BMI rejects negative height")
+
+    mut bad_egfr_age := false
+    match egfr_ckd_epi_2021(1.0, -30.0, false) { Ok(_) => {}, Err(_) => { bad_egfr_age = true } }
+    assert(bad_egfr_age, "eGFR rejects negative/underage age")
+
+    mut bad_qtc := false
+    match qtc_bazett(400.0, 0.0) { Ok(_) => {}, Err(_) => { bad_qtc = true } }
+    assert(bad_qtc, "QTc rejects zero RR")
+
+    mut bad_map := false
+    match map_bp(70.0, 120.0) { Ok(_) => {}, Err(_) => { bad_map = true } }
+    assert(bad_map, "MAP rejects systolic < diastolic")
 }

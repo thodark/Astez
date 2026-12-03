@@ -8,7 +8,7 @@ This document defines the lexical, syntactic, semantic, and toolchain specificat
 
 ### 1.1 Encoding & Comments
 - Source files use the `.az` extension and UTF-8 encoding.
-- Line comments: `// ...`
+- Line comments: `// ...` (`//` is strictly a line comment; use `div` for floor integer division)
 - Block comments (nestable): `/* ... /* ... */ ... */`
 
 ### 1.2 Newline-Terminated Statements (Optional Semicolons)
@@ -21,12 +21,12 @@ This document defines the lexical, syntactic, semantic, and toolchain specificat
 fn       mut      type     enum     trait    on       for
 if       elif     else     while    loop     in       match
 return   break    continue import   from     as       pub
-with     extern   unsafe   and      or       not      true
-false    nil      self     weak     move
+with     extern   unsafe   and      or       not      div
+true     false    nil      self     weak     move
 ```
 
 ### 1.4 Literals & String Interpolation (`$`)
-- **Integers:** `42`, `1_000_000`, `0xff_00`, `0b1010_0101`, `0o755`.
+- **Integers:** `42`, `1_000_000`, `0xff_00`, `0b1010_0101`, `0o755`, including full 64-bit unsigned (`u64`) literals up to `18446744073709551615` (`0xcbf29ce484222325`) in both the Register VM and Native AOT.
 - **Floats:** `3.14`, `1e-5`, `2.5e+10` (cleanly disambiguated from range literals like `0..10`).
 - **String Interpolation:**
   - Identifier interpolation: `"Hello $name"`
@@ -52,7 +52,7 @@ false    nil      self     weak     move
 | 9 | `&` | Left | Bitwise AND |
 | 10 | `<<` `>>` | Left | Bit shifts |
 | 11 | `+` `-` | Left | Addition, subtraction |
-| 12 | `*` `/` `//` `%` | Left | Multiplication, division, integer division, modulo |
+| 12 | `*` `/` `div` `%` | Left | Multiplication, division, floor integer division, modulo |
 | 13 | `**` | Right | Exponentiation |
 | 14 | `-` `not` `~` | Prefix | Unary negation, logical NOT, bitwise NOT |
 | 15 | `f(...)` `.x` `?.x` `[i]` `!` | Postfix | Call, member access, optional chain, index, `Result` unwrap/try |
@@ -81,6 +81,9 @@ fn clamp(x: i64, lo: i64, hi: i64) -> i64 {
     if x > hi { return hi }
     x
 }
+
+// Entrypoint: if a top-level `fn main()` is defined and not explicitly called
+// at top level, both the Register VM and Native AOT run `main()` once automatically.
 
 // Lambdas (`->` for lambdas, `=>` exclusively for match arms)
 evens := [1, 2, 3, 4] |> filter(n -> n % 2 == 0)

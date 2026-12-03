@@ -239,6 +239,16 @@ impl Compiler {
             self.compile_stmt(stmt);
         }
 
+        if program.should_auto_call_main() {
+            let slot = self.intern_global("main");
+            let r = self.cur_mut().alloc_reg();
+            self.cur_mut().emit(Instr::abx(OpCode::GetGlobal, r, slot));
+            self.cur_mut().emit(Instr::abc(OpCode::Call, r, 0, 0));
+            if last_value_reg.is_none() {
+                last_value_reg = Some(r);
+            }
+        }
+
         if let Some(r) = last_value_reg {
             self.cur_mut().emit(Instr::abc(OpCode::Return, r, 0, 0));
         } else {
@@ -333,6 +343,7 @@ impl Compiler {
     fn literal_to_const(expr: &Expr) -> Option<Constant> {
         match &expr.kind {
             ExprKind::Literal(Literal::Int(v)) => Some(Constant::Int(*v)),
+            ExprKind::Literal(Literal::UInt(v)) => Some(Constant::UInt(*v)),
             ExprKind::Literal(Literal::Float(v)) => Some(Constant::Float(*v)),
             ExprKind::Literal(Literal::Bool(b)) => Some(Constant::Bool(*b)),
             ExprKind::Literal(Literal::Nil) => Some(Constant::Nil),
@@ -1212,6 +1223,10 @@ impl Compiler {
                     self.cur_mut().emit(Instr::abx(OpCode::LoadConst, dst, k));
                 }
             }
+            Literal::UInt(v) => {
+                let k = self.cur_mut().add_const(Constant::UInt(*v));
+                self.cur_mut().emit(Instr::abx(OpCode::LoadConst, dst, k));
+            }
             Literal::Float(v) => {
                 let k = self.cur_mut().add_const(Constant::Float(*v));
                 self.cur_mut().emit(Instr::abx(OpCode::LoadConst, dst, k));
@@ -1332,6 +1347,7 @@ impl Compiler {
                         BinaryOp::Sub => OpCode::Sub,
                         BinaryOp::Mul => OpCode::Mul,
                         BinaryOp::Div => OpCode::Div,
+                        BinaryOp::IntDiv => OpCode::IntDiv,
                         BinaryOp::Mod => OpCode::Mod,
                         BinaryOp::Pow => OpCode::Pow,
                         BinaryOp::Eq => OpCode::Eq,

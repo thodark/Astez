@@ -33,7 +33,8 @@ jobs:
         if: runner.os != 'Windows'
         run: |
           ./target/release/vyloz test examples/stdlib_test.az
-          ./target/release/vyloz test libs
+          ./target/release/vyloz test --both libs
+          ./target/release/vyloz test --both apps/genescope/tests/genescope_test.az
           ./target/release/vyloz run examples/ecosystem_25_libs_demo.az
           ./target/release/vyloz build --release examples/ecosystem_25_libs_demo.az -o eco25 && ./eco25
 
@@ -43,7 +44,9 @@ jobs:
         run: |
           .\target\release\vyloz.exe test examples/stdlib_test.az
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\target\release\vyloz.exe test libs
+          .\target\release\vyloz.exe test --both libs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .\target\release\vyloz.exe test --both apps/genescope/tests/genescope_test.az
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\target\release\vyloz.exe run examples/ecosystem_25_libs_demo.az
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

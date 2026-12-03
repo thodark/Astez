@@ -21,6 +21,124 @@ pub struct Program {
     pub span: Span,
 }
 
+impl Program {
+    /// Returns `true` when the module defines a zero-required-arg top-level `fn main(...)`
+    /// and no top-level statement explicitly invokes `main(...)`.
+    pub fn should_auto_call_main(&self) -> bool {
+        let has_zero_arg_main = self.items.iter().any(|s| {
+            matches!(
+                &s.kind,
+                StmtKind::FnDecl { name, params, .. }
+                    if name.name == "main" && params.iter().all(|p| p.default.is_some())
+            )
+        });
+        if !has_zero_arg_main {
+            return false;
+        }
+        !self.items.iter().any(|stmt| match &stmt.kind {
+            StmtKind::FnDecl { .. }
+            | StmtKind::TypeDecl { .. }
+            | StmtKind::EnumDecl { .. }
+            | StmtKind::TraitDecl { .. }
+            | StmtKind::OnDecl { .. }
+            | StmtKind::ExternFn { .. }
+            | StmtKind::Import { .. } => false,
+            _ => stmt_calls_main(stmt),
+        })
+    }
+}
+
+fn stmt_calls_main(stmt: &Stmt) -> bool {
+    match &stmt.kind {
+        StmtKind::VarDecl { value, .. } | StmtKind::ExprStmt(value) => expr_calls_main(value),
+        StmtKind::Assign { target, value, .. } => {
+            expr_calls_main(target) || expr_calls_main(value)
+        }
+        StmtKind::Return(Some(e)) => expr_calls_main(e),
+        StmtKind::If {
+            condition,
+            then_block,
+            elif_branches,
+            else_block,
+        } => {
+            expr_calls_main(condition)
+                || then_block.stmts.iter().any(stmt_calls_main)
+                || elif_branches
+                    .iter()
+                    .any(|(c, b)| expr_calls_main(c) || b.stmts.iter().any(stmt_calls_main))
+                || else_block
+                    .as_ref()
+                    .is_some_and(|b| b.stmts.iter().any(stmt_calls_main))
+        }
+        StmtKind::While { condition, body } => {
+            expr_calls_main(condition) || body.stmts.iter().any(stmt_calls_main)
+        }
+        StmtKind::For { iter, body, .. } | StmtKind::With { expr: iter, body, .. } => {
+            expr_calls_main(iter) || body.stmts.iter().any(stmt_calls_main)
+        }
+        StmtKind::Match { subject, arms } => {
+            expr_calls_main(subject)
+                || arms.iter().any(|arm| {
+                    arm.guard.as_ref().is_some_and(expr_calls_main)
+                        || match &arm.body {
+                            MatchArmBody::Expr(e) => expr_calls_main(e),
+                            MatchArmBody::Block(b) => b.stmts.iter().any(stmt_calls_main),
+                        }
+                })
+        }
+        _ => false,
+    }
+}
+
+fn expr_calls_main(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Call { callee, args } => {
+            matches!(&callee.kind, ExprKind::Ident(id) if id.name == "main")
+                || expr_calls_main(callee)
+                || args.iter().any(|a| expr_calls_main(&a.value))
+        }
+        ExprKind::Unary { operand, .. } | ExprKind::Try(operand) => expr_calls_main(operand),
+        ExprKind::Binary { left, right, .. } => {
+            expr_calls_main(left) || expr_calls_main(right)
+        }
+        ExprKind::InterpString(parts) => parts.iter().any(|p| match p {
+            StringPart::Text(_) => false,
+            StringPart::Expr(e) => expr_calls_main(e),
+        }),
+        ExprKind::Field { object, .. } | ExprKind::OptionalField { object, .. } => {
+            expr_calls_main(object)
+        }
+        ExprKind::Index { object, index } => {
+            expr_calls_main(object) || expr_calls_main(index)
+        }
+        ExprKind::List(xs) | ExprKind::Tuple(xs) => xs.iter().any(expr_calls_main),
+        ExprKind::Map(es) => es
+            .iter()
+            .any(|(k, v)| expr_calls_main(k) || expr_calls_main(v)),
+        ExprKind::Range { start, end, .. } => {
+            start.as_deref().is_some_and(expr_calls_main)
+                || end.as_deref().is_some_and(expr_calls_main)
+        }
+        ExprKind::Block(b) | ExprKind::Unsafe(b) => b.stmts.iter().any(stmt_calls_main),
+        ExprKind::If {
+            condition,
+            then_block,
+            elif_branches,
+            else_block,
+        } => {
+            expr_calls_main(condition)
+                || then_block.stmts.iter().any(stmt_calls_main)
+                || elif_branches
+                    .iter()
+                    .any(|(c, b)| expr_calls_main(c) || b.stmts.iter().any(stmt_calls_main))
+                || else_block
+                    .as_ref()
+                    .is_some_and(|b| b.stmts.iter().any(stmt_calls_main))
+        }
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Block {
     pub stmts: Vec<Stmt>,
@@ -271,6 +389,7 @@ pub enum PatternKind {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Literal {
     Int(i64),
+    UInt(u64),
     Float(f64),
     Bool(bool),
     Nil,
@@ -307,6 +426,7 @@ pub enum BinaryOp {
     Sub,
     Mul,
     Div,
+    IntDiv,
     Mod,
     Pow,
     Eq,
@@ -333,6 +453,7 @@ impl BinaryOp {
             BinaryOp::Sub => "-",
             BinaryOp::Mul => "*",
             BinaryOp::Div => "/",
+            BinaryOp::IntDiv => "div",
             BinaryOp::Mod => "%",
             BinaryOp::Pow => "**",
             BinaryOp::Eq => "==",

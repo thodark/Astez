@@ -1,0 +1,316 @@
+// GeneScope Reporter — Terminal ANSI views, Clinical HTML dashboard, JSON & CSV exports
+
+from bioaz.fastq import QcSummary
+from csvaz import encode_csv_row
+from termaz import ansi_cyan, ansi_green, ansi_yellow, ansi_red, ansi_bold, progress_bar, render_box, format_duration_ms
+from decoder import GeneSummary
+from variants import CompareSummary
+from qc_kmer import KmerReport
+
+pub fn fmt2(x: f64) -> str {
+    neg := x < 0.0
+    ax := if neg { -x } else { x }
+    scaled := math.floor(ax * 100.0 + 0.5)
+    whole := scaled / 100
+    frac := scaled % 100
+    fstr := if frac < 10 { "0" + str(frac) } else { str(frac) }
+    prefix := if neg and scaled > 0 { "-" } else { "" }
+    prefix + str(whole) + "." + fstr
+}
+
+fn pad_right(s: str, width: i64) -> str {
+    mut out := s
+    while out.byte_len < width {
+        out = out + " "
+    }
+    out
+}
+
+fn html_escape(s: str) -> str {
+    mut out := s.replace("&", "&amp;")
+    out = out.replace("<", "&lt;")
+    out = out.replace(">", "&gt;")
+    out.replace("\"", "&quot;")
+}
+
+fn json_escape(s: str) -> str {
+    mut out := s.replace("\\", "\\\\")
+    out = out.replace("\"", "\\\"")
+    out = out.replace("\n", "\\n")
+    out.replace("\r", "")
+}
+
+pub fn print_banner(title: str, subtitle: str) -> void {
+    print(ansi_cyan(render_box(title, subtitle)))
+}
+
+pub fn print_gene_report(g: GeneSummary, max_orfs: i64 = 5) -> void {
+    print("")
+    print(ansi_bold(ansi_cyan(">> GENE: " + g.id)) + " (" + str(g.length) + " bp | CRC32=0x" + g.crc32_hex + ")")
+    print("   GC=" + fmt2(g.gc_pct) + "%  AT=" + fmt2(g.at_pct) + "%  Entropy=" + fmt2(g.entropy_bits) + " bits  Tm=" + fmt2(g.tm_celsius) + " C")
+    print("   mRNA : " + g.rna_preview)
+    print("   3'-5': " + g.rev_comp_preview)
+
+    print("   ORFs found (6-frame): " + str(g.orfs.len))
+    mut shown: i64 := 0
+    for o in g.orfs {
+        if shown >= max_orfs { break }
+        s_tag := if o.strand > 0 { "+" } else { "-" }
+        prev := if o.protein.byte_len > 38 { o.protein.slice(0, 38) + "..." } else { o.protein }
+        print("     [" + s_tag + "F" + str(o.frame) + "] " + str(o.start) + ".." + str(o.end) + " (" + str(o.aa_len) + " aa): " + prev)
+        shown += 1
+    }
+
+    pp := g.protein_profile
+    print("   Primary Protein: " + str(pp.aa_len) + " aa | MW=" + fmt2(pp.mw_da) + " Da (" + fmt2(pp.mw_kda) + " kDa) | GRAVY=" + fmt2(pp.gravy) + " | Charge(pH7.4)=" + fmt2(pp.net_charge_ph7))
+    print("   Residue classes: Hydrophobic=" + str(pp.hydrophobic) + " Polar=" + str(pp.polar) + " Acidic=" + str(pp.acidic) + " Basic=" + str(pp.basic) + " Aromatic=" + str(pp.aromatic))
+
+    if g.motifs.len > 0 {
+        mut mline := "   Motifs (" + str(g.motifs.len) + "): "
+        mut m_shown: i64 := 0
+        for mh in g.motifs {
+            if m_shown >= 10 { break }
+            if m_shown > 0 { mline = mline + ", " }
+            mline = mline + mh.name + "@" + str(mh.pos0 + 1) + "(" + mh.strand + ")"
+            m_shown += 1
+        }
+        if g.motifs.len > 10 {
+            mline = mline + " ...+" + str(g.motifs.len - 10)
+        }
+        print(mline)
+    }
+
+    if g.top_codons.len > 0 {
+        mut cline := "   Top codons: "
+        mut c_shown: i64 := 0
+        for cs in g.top_codons {
+            if c_shown >= 5 { break }
+            if c_shown > 0 { cline = cline + " | " }
+            cline = cline + cs.codon + "(" + cs.aa + "):" + str(cs.count)
+            c_shown += 1
+        }
+        print(cline)
+    }
+}
+
+pub fn print_compare_report(c: CompareSummary) -> void {
+    print("")
+    print(ansi_bold(ansi_yellow(">> VARIANT CALLING: " + c.contig)) + " (Ref=" + str(c.ref_len) + " bp vs Sample=" + str(c.sample_len) + " bp)")
+    print("   Smith-Waterman Score=" + str(c.sw_score) + " | Matches=" + str(c.sw_matches) + " (" + fmt2(c.sw_identity_pct) + "% id)")
+    print("   SNPs=" + str(c.total_snps) + " (Ti=" + str(c.ti_count) + " / Tv=" + str(c.tv_count) + ", Ti/Tv=" + fmt2(c.ti_tv) + ") | HIGH=" + str(c.nonsense_count) + " MODERATE=" + str(c.missense_count) + " LOW=" + str(c.synonymous_count + c.noncoding_count))
+
+    if c.align_ref.byte_len > 0 {
+        print("   Alignment preview:")
+        print("     REF: " + c.align_ref)
+        print("          " + c.align_mid)
+        print("     QRY: " + c.align_qry)
+    }
+
+    for v in c.variants {
+        badge := if v.severity == "HIGH" {
+            ansi_red("[HIGH]    ")
+        } elif v.severity == "MODERATE" {
+            ansi_yellow("[MODERATE]")
+        } else {
+            ansi_green("[LOW]     ")
+        }
+        print("   " + badge + " pos=" + pad_right(str(v.pos1), 4) + " " + v.ref_base + ">" + v.alt_base + " (" + pad_right(v.codon_change, 7) + ") " + pad_right(v.protein_change, 12) + " " + pad_right(v.effect, 11) + " | " + v.biochem_shift)
+    }
+}
+
+pub fn print_qc_report(label: str, qc: QcSummary) -> void {
+    print("")
+    print(ansi_bold(ansi_green(">> FASTQ QC (" + label + ")")))
+    pass_bar := progress_bar(qc.passed_reads, qc.total_reads, 24)
+    q20_pct := if qc.total_bases > 0 { (float(qc.q20_bases) * 100.0) / float(qc.total_bases) } else { 0.0 }
+    q30_pct := if qc.total_bases > 0 { (float(qc.q30_bases) * 100.0) / float(qc.total_bases) } else { 0.0 }
+    print("   Reads passed: " + str(qc.passed_reads) + "/" + str(qc.total_reads) + " " + pass_bar)
+    print("   Total bases : " + str(qc.total_bases) + " bp | GC=" + fmt2(qc.gc_percent) + "% | Mean Phred=Q" + fmt2(qc.mean_phred))
+    print("   Quality     : Q20=" + fmt2(q20_pct) + "% | Q30=" + fmt2(q30_pct) + "%")
+}
+
+pub fn print_kmer_report(kr: KmerReport) -> void {
+    print("")
+    print(ansi_bold(ansi_cyan(">> K-MER SPECTRUM (k=" + str(kr.k) + ")")))
+    print("   Total k-mers=" + str(kr.total_kmers) + " | Unique=" + str(kr.unique_kmers) + " | Singletons=" + str(kr.singleton_kmers))
+    mut top_cnt: i64 := 1
+    if kr.top.len > 0 and kr.top[0].count > 0 {
+        top_cnt = kr.top[0].count
+    }
+    for r in kr.top {
+        bar := progress_bar(r.count, top_cnt, 16)
+        print("   " + r.seq + "  count=" + pad_right(str(r.count), 4) + " GC=" + pad_right(fmt2(r.gc_pct) + "%", 7) + " " + bar)
+    }
+}
+
+pub fn genes_to_csv(genes: List<GeneSummary>) -> str {
+    mut out := encode_csv_row(["id", "length_bp", "gc_pct", "entropy_bits", "tm_c", "orfs", "primary_aa_len", "mw_kda", "gravy", "motifs", "crc32"]) + "\n"
+    for g in genes {
+        out = out + encode_csv_row([
+            g.id,
+            str(g.length),
+            fmt2(g.gc_pct),
+            fmt2(g.entropy_bits),
+            fmt2(g.tm_celsius),
+            str(g.orfs.len),
+            str(g.protein_profile.aa_len),
+            fmt2(g.protein_profile.mw_kda),
+            fmt2(g.protein_profile.gravy),
+            str(g.motifs.len),
+            g.crc32_hex
+        ]) + "\n"
+    }
+    out
+}
+
+pub fn build_json_report(
+    genes: List<GeneSummary>,
+    compares: List<CompareSummary>,
+    has_qc: bool,
+    qc: QcSummary,
+    has_kmer: bool,
+    kmer: KmerReport,
+    elapsed_ms: i64
+) -> str {
+    mut j := "{\n  \"tool\": \"GeneScope (Astez + bioaz)\",\n  \"elapsed_ms\": " + str(elapsed_ms) + ",\n"
+
+    j = j + "  \"genes\": [\n"
+    mut gi: i64 := 0
+    for g in genes {
+        comma := if gi + 1 < genes.len { "," } else { "" }
+        j = j + "    {\"id\": \"" + json_escape(g.id) + "\", \"length\": " + str(g.length) + ", \"gc_pct\": " + fmt2(g.gc_pct) + ", \"tm_c\": " + fmt2(g.tm_celsius) + ", \"entropy\": " + fmt2(g.entropy_bits) + ", \"orfs\": " + str(g.orfs.len) + ", \"primary_aa\": " + str(g.protein_profile.aa_len) + ", \"mw_kda\": " + fmt2(g.protein_profile.mw_kda) + ", \"crc32\": \"" + g.crc32_hex + "\"}" + comma + "\n"
+        gi += 1
+    }
+    j = j + "  ],\n"
+
+    j = j + "  \"comparisons\": [\n"
+    mut ci: i64 := 0
+    for c in compares {
+        comma := if ci + 1 < compares.len { "," } else { "" }
+        j = j + "    {\"contig\": \"" + json_escape(c.contig) + "\", \"sw_score\": " + str(c.sw_score) + ", \"identity_pct\": " + fmt2(c.sw_identity_pct) + ", \"snps\": " + str(c.total_snps) + ", \"ti_tv\": " + fmt2(c.ti_tv) + ", \"high\": " + str(c.nonsense_count) + ", \"moderate\": " + str(c.missense_count) + ", \"low\": " + str(c.synonymous_count + c.noncoding_count) + "}" + comma + "\n"
+        ci += 1
+    }
+    j = j + "  ],\n"
+
+    if has_qc {
+        j = j + "  \"fastq_qc\": {\"total_reads\": " + str(qc.total_reads) + ", \"passed_reads\": " + str(qc.passed_reads) + ", \"total_bases\": " + str(qc.total_bases) + ", \"mean_phred\": " + fmt2(qc.mean_phred) + ", \"gc_pct\": " + fmt2(qc.gc_percent) + "},\n"
+    }
+    if has_kmer {
+        j = j + "  \"kmer\": {\"k\": " + str(kmer.k) + ", \"total\": " + str(kmer.total_kmers) + ", \"unique\": " + str(kmer.unique_kmers) + ", \"singletons\": " + str(kmer.singleton_kmers) + "},\n"
+    }
+    j + "  \"status\": \"ok\"\n}\n"
+}
+
+pub fn build_html_report(
+    title: str,
+    genes: List<GeneSummary>,
+    compares: List<CompareSummary>,
+    has_qc: bool,
+    qc: QcSummary,
+    has_kmer: bool,
+    kmer: KmerReport,
+    elapsed_ms: i64
+) -> str {
+    mut total_bp: i64 := 0
+    mut total_orfs: i64 := 0
+    mut total_snps: i64 := 0
+    mut high_snps: i64 := 0
+    for g in genes {
+        total_bp += g.length
+        total_orfs += g.orfs.len
+    }
+    for c in compares {
+        total_snps += c.total_snps
+        high_snps += c.nonsense_count
+    }
+
+    mut h := "<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"UTF-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+    h = h + "<title>" + html_escape(title) + "</title>"
+    h = h + "<style>"
+    h = h + "body{margin:0;background:#0b1120;color:#e2e8f0;font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;line-height:1.5;}"
+    h = h + ".wrap{max-width:1160px;margin:0 auto;padding:28px 20px;}"
+    h = h + "h1{margin:0 0 6px;font-size:26px;color:#f8fafc;} .sub{color:#94a3b8;font-size:14px;margin-bottom:22px;}"
+    h = h + ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-bottom:24px;}"
+    h = h + ".card{background:#111827;border:1px solid #1e293b;border-radius:10px;padding:14px 16px;}"
+    h = h + ".k{font-size:12px;color:#94a3b8;text-transform:uppercase;letter-spacing:.05em;} .v{font-size:24px;font-weight:700;color:#38bdf8;margin-top:4px;}"
+    h = h + ".sec{background:#111827;border:1px solid #1e293b;border-radius:12px;padding:18px;margin-bottom:20px;}"
+    h = h + "h2{margin:0 0 12px;font-size:18px;color:#f1f5f9;border-bottom:1px solid #1e293b;padding-bottom:8px;}"
+    h = h + "table{width:100%;border-collapse:collapse;font-size:13px;} th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #1e293b;}"
+    h = h + "th{color:#94a3b8;font-weight:600;} code{background:#0f172a;padding:2px 6px;border-radius:4px;font-family:Consolas,monospace;color:#7dd3fc;}"
+    h = h + ".b{display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;}"
+    h = h + ".HIGH{background:#450a0a;color:#fca5a5;border:1px solid #991b1b;} .MODERATE{background:#451a03;color:#fcd34d;border:1px solid #92400e;} .LOW{background:#052e16;color:#86efac;border:1px solid #166534;}"
+    h = h + ".pill{display:inline-block;background:#1e293b;color:#cbd5e1;padding:3px 9px;border-radius:6px;margin:2px 4px 2px 0;font-size:12px;}"
+    h = h + "pre{background:#020617;border:1px solid #1e293b;border-radius:8px;padding:12px;overflow-x:auto;font-size:12px;color:#a5f3fc;}"
+    h = h + ".barwrap{background:#0f172a;border-radius:6px;height:10px;width:140px;overflow:hidden;} .bar{background:linear-gradient(90deg,#0ea5e9,#8b5cf6);height:100%;}"
+    h = h + "</style></head><body><div class=\"wrap\">"
+
+    h = h + "<h1>" + html_escape(title) + "</h1>"
+    h = h + "<div class=\"sub\">Generated by GeneScope &mdash; Astez Native/VM Bioinformatics Suite &bull; Elapsed: " + format_duration_ms(elapsed_ms) + "</div>"
+
+    h = h + "<div class=\"grid\">"
+    h = h + "<div class=\"card\"><div class=\"k\">Genes Decoded</div><div class=\"v\">" + str(genes.len) + "</div></div>"
+    h = h + "<div class=\"card\"><div class=\"k\">Total Bases</div><div class=\"v\">" + str(total_bp) + " bp</div></div>"
+    h = h + "<div class=\"card\"><div class=\"k\">6-Frame ORFs</div><div class=\"v\">" + str(total_orfs) + "</div></div>"
+    h = h + "<div class=\"card\"><div class=\"k\">Called Variants</div><div class=\"v\">" + str(total_snps) + " (" + str(high_snps) + " HIGH)</div></div>"
+    if has_qc {
+        h = h + "<div class=\"card\"><div class=\"k\">FASTQ Mean Phred</div><div class=\"v\">Q" + fmt2(qc.mean_phred) + "</div></div>"
+    }
+    h = h + "</div>"
+
+    if genes.len > 0 {
+        h = h + "<div class=\"sec\"><h2>Decoded Genes &amp; Protein Biophysics</h2>"
+        h = h + "<table><thead><tr><th>Contig</th><th>Length</th><th>GC%</th><th>Tm</th><th>ORFs</th><th>Primary AA</th><th>MW (kDa)</th><th>GRAVY</th><th>Charge</th><th>Motifs</th></tr></thead><tbody>"
+        for g in genes {
+            pp := g.protein_profile
+            h = h + "<tr><td><code>" + html_escape(g.id) + "</code></td><td>" + str(g.length) + " bp</td><td>" + fmt2(g.gc_pct) + "%</td><td>" + fmt2(g.tm_celsius) + " &deg;C</td><td>" + str(g.orfs.len) + "</td><td>" + str(pp.aa_len) + " aa</td><td>" + fmt2(pp.mw_kda) + "</td><td>" + fmt2(pp.gravy) + "</td><td>" + fmt2(pp.net_charge_ph7) + "</td><td>"
+            mut ms: i64 := 0
+            for mh in g.motifs {
+                if ms >= 5 { break }
+                h = h + "<span class=\"pill\">" + html_escape(mh.name) + "@" + str(mh.pos0 + 1) + "</span>"
+                ms += 1
+            }
+            h = h + "</td></tr>"
+        }
+        h = h + "</tbody></table></div>"
+    }
+
+    if compares.len > 0 {
+        h = h + "<div class=\"sec\"><h2>Clinical Variant Annotation &amp; Alignments</h2>"
+        h = h + "<table><thead><tr><th>Contig</th><th>Pos</th><th>Ref&gt;Alt</th><th>Codon</th><th>HGVS Protein</th><th>Effect</th><th>Severity</th><th>Biochemical Shift</th></tr></thead><tbody>"
+        for c in compares {
+            for v in c.variants {
+                h = h + "<tr><td><code>" + html_escape(v.contig) + "</code></td><td>" + str(v.pos1) + "</td><td><code>" + html_escape(v.ref_base) + "&gt;" + html_escape(v.alt_base) + "</code></td><td><code>" + html_escape(v.codon_change) + "</code></td><td><code>" + html_escape(v.protein_change) + "</code></td><td>" + html_escape(v.effect) + "</td><td><span class=\"b " + v.severity + "\">" + v.severity + "</span></td><td>" + html_escape(v.biochem_shift) + "</td></tr>"
+            }
+        }
+        h = h + "</tbody></table>"
+        for c in compares {
+            if c.align_ref.byte_len > 0 {
+                h = h + "<p><strong>" + html_escape(c.contig) + "</strong> &mdash; SW Score: " + str(c.sw_score) + ", Identity: " + fmt2(c.sw_identity_pct) + "%, Ti/Tv: " + fmt2(c.ti_tv) + "</p>"
+                h = h + "<pre>REF: " + html_escape(c.align_ref) + "\n     " + html_escape(c.align_mid) + "\nQRY: " + html_escape(c.align_qry) + "</pre>"
+            }
+        }
+        h = h + "</div>"
+    }
+
+    if has_qc {
+        q20p := if qc.total_bases > 0 { (float(qc.q20_bases) * 100.0) / float(qc.total_bases) } else { 0.0 }
+        q30p := if qc.total_bases > 0 { (float(qc.q30_bases) * 100.0) / float(qc.total_bases) } else { 0.0 }
+        h = h + "<div class=\"sec\"><h2>FASTQ Streaming QC &amp; Trimming</h2>"
+        h = h + "<p>Reads Passed: <strong>" + str(qc.passed_reads) + " / " + str(qc.total_reads) + "</strong> &bull; Total Bases: <strong>" + str(qc.total_bases) + " bp</strong> &bull; GC: <strong>" + fmt2(qc.gc_percent) + "%</strong> &bull; Q20: <strong>" + fmt2(q20p) + "%</strong> &bull; Q30: <strong>" + fmt2(q30p) + "%</strong></p></div>"
+    }
+
+    if has_kmer {
+        mut top_c: i64 := 1
+        if kmer.top.len > 0 and kmer.top[0].count > 0 { top_c = kmer.top[0].count }
+        h = h + "<div class=\"sec\"><h2>Canonical " + str(kmer.k) + "-mer Spectrum</h2>"
+        h = h + "<p>Total: " + str(kmer.total_kmers) + " &bull; Unique: " + str(kmer.unique_kmers) + " &bull; Singletons: " + str(kmer.singleton_kmers) + "</p>"
+        h = h + "<table><thead><tr><th>Canonical k-mer</th><th>Count</th><th>GC%</th><th>Abundance</th></tr></thead><tbody>"
+        for r in kmer.top {
+            pct_w := math.floor((float(r.count) * 100.0) / float(top_c))
+            h = h + "<tr><td><code>" + html_escape(r.seq) + "</code></td><td>" + str(r.count) + "</td><td>" + fmt2(r.gc_pct) + "%</td><td><div class=\"barwrap\"><div class=\"bar\" style=\"width:" + str(pct_w) + "%\"></div></div></td></tr>"
+        }
+        h = h + "</tbody></table></div>"
+    }
+
+    h + "</div></body></html>\n"
+}

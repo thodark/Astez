@@ -1,0 +1,451 @@
+// GeneScope — Full-Featured Gene Decoding & Clinical Bioinformatics Suite in Astez (.az)
+
+from bioaz.fastq import FastaRecord, QcSummary, parse_fasta_text, parse_fastq_file, stream_fastq_qc
+from termaz import ansi_cyan, ansi_green, ansi_yellow, ansi_red, flag_value, has_flag, format_duration_ms
+from decoder import GeneSummary, analyze_gene, sanitize_dna
+from variants import CompareSummary, compare_gene, variants_to_csv
+from qc_kmer import KmerRank, KmerReport, analyze_kmers, trim_fastq_file
+from report import print_banner, print_gene_report, print_compare_report, print_qc_report, print_kmer_report, build_html_report, build_json_report, genes_to_csv
+
+fn extract_cli_args() -> List<str> {
+    raw := os.args()
+    mut start: i64 := 1
+    if raw.len >= 2 and raw[1] == "run" {
+        start = 2
+        if raw.len >= 3 and raw[2].ends_with(".az") {
+            start = 3
+        }
+    } elif raw.len >= 2 and raw[1].ends_with(".az") {
+        start = 2
+    }
+    if start >= raw.len {
+        empty: List<str> := []
+        return empty
+    }
+    raw.slice(start, raw.len)
+}
+
+fn flag_takes_value(arg: str) -> bool {
+    arg == "--min-aa" or arg == "--min-q" or arg == "-k" or arg == "--top" or arg == "--pattern" or arg == "--trim-out" or arg == "--html" or arg == "--json" or arg == "--csv" or arg == "--min-len"
+}
+
+fn positional_args(args: List<str>) -> List<str> {
+    pos: List<str> := []
+    mut i: i64 := 1
+    while i < args.len {
+        a := args[i]
+        if flag_takes_value(a) {
+            i += 2
+            continue
+        }
+        if not a.starts_with("-") {
+            pos.push(a)
+        }
+        i += 1
+    }
+    pos
+}
+
+fn parse_i64_or(s: str, fallback: i64) -> i64 {
+    if s.byte_len == 0 { return fallback }
+    parse_int(s) ?? fallback
+}
+
+fn print_help() -> void {
+    print_banner("GeneScope v1.0.0 — Astez Bioinformatics CLI", "Platform: " + str(os.platform()) + " | Engine: bioaz + Register VM / Native AOT")
+    print("")
+    print("USAGE:")
+    print("  genescope <command> [inputs] [options]")
+    print("")
+    print("COMMANDS:")
+    print("  demo                              Run end-to-end bundled clinical demo (HBB/TP53/COV2)")
+    print("  decode <DNA|FASTA>                Decode raw DNA/RNA or FASTA (ORFs, protein MW/GRAVY, motifs)")
+    print("  analyze <file.fasta>              Batch analyze all contigs in a FASTA file")
+    print("  compare <ref.fa> <sample.fa>      Smith-Waterman alignment, SNP & clinical effect annotation")
+    print("  qc <reads.fastq>                  Streaming Phred FASTQ QC & 3' quality trimming")
+    print("  kmer <file.fa|.fq>                Canonical 2-bit k-mer abundance spectrum")
+    print("  motif <file.fasta>                Scan restriction sites, promoters & custom DNA motifs")
+    print("  interactive                       Interactive terminal gene decoder console")
+    print("")
+    print("OPTIONS:")
+    print("  --min-aa <N>      Minimum ORF amino-acid length (default: 15)")
+    print("  --min-q <N>       Minimum Phred score for FASTQ QC/trimming (default: 20)")
+    print("  --min-len <N>     Minimum read length after trimming (default: 30)")
+    print("  -k <K>            K-mer size 1..31 (default: 9)")
+    print("  --top <N>         Top k-mers to display (default: 12)")
+    print("  --pattern <DNA>   Custom DNA motif to search on both strands")
+    print("  --trim-out <PATH> Write quality-trimmed reads to FASTQ file")
+    print("  --html <PATH>     Export interactive HTML clinical report")
+    print("  --json <PATH>     Export JSON summary report")
+    print("  --csv <PATH>      Export CSV variants (or genes if no compare data)")
+    print("  -h, --help        Show this help")
+}
+
+fn resolve_data_dir() -> str {
+    if fs.exists("apps/genescope/data/ref_gene.fasta") {
+        return "apps/genescope/data"
+    }
+    if fs.exists("data/ref_gene.fasta") {
+        return "data"
+    }
+    "apps/genescope/data"
+}
+
+fn empty_qc() -> QcSummary = QcSummary(0, 0, 0, 0, 0, 0, 0.0, 0.0)
+fn empty_kmer(k: i64) -> KmerReport {
+    top_empty: List<KmerRank> := []
+    KmerReport(k, 0, 0, 0, top_empty)
+}
+
+fn write_optional_exports(
+    args: List<str>,
+    title: str,
+    genes: List<GeneSummary>,
+    compares: List<CompareSummary>,
+    has_qc: bool,
+    qc: QcSummary,
+    has_kmer: bool,
+    kmer: KmerReport,
+    elapsed_ms: i64
+) -> void {
+    html_path := flag_value(args, "--html", "")
+    if html_path.byte_len > 0 {
+        html := build_html_report(title, genes, compares, has_qc, qc, has_kmer, kmer, elapsed_ms)
+        match fs.write(html_path, html) {
+            Ok(_) => print(ansi_green("Saved HTML report -> " + html_path)),
+            Err(e) => print(ansi_red("Failed writing HTML report: " + str(e))),
+        }
+    }
+
+    json_path := flag_value(args, "--json", "")
+    if json_path.byte_len > 0 {
+        js := build_json_report(genes, compares, has_qc, qc, has_kmer, kmer, elapsed_ms)
+        match fs.write(json_path, js) {
+            Ok(_) => print(ansi_green("Saved JSON report -> " + json_path)),
+            Err(e) => print(ansi_red("Failed writing JSON report: " + str(e))),
+        }
+    }
+
+    csv_path := flag_value(args, "--csv", "")
+    if csv_path.byte_len > 0 {
+        csv_txt := if compares.len > 0 { variants_to_csv(compares) } else { genes_to_csv(genes) }
+        match fs.write(csv_path, csv_txt) {
+            Ok(_) => print(ansi_green("Saved CSV export  -> " + csv_path)),
+            Err(e) => print(ansi_red("Failed writing CSV export: " + str(e))),
+        }
+    }
+}
+
+fn load_fasta_records(path: str) -> List<FastaRecord> {
+    match fs.read(path) {
+        Ok(txt) => parse_fasta_text(txt),
+        Err(e) => {
+            print(ansi_red("Error reading FASTA `" + path + "`: " + str(e)))
+            empty: List<FastaRecord> := []
+            empty
+        }
+    }
+}
+
+fn cmd_decode(args: List<str>) -> void {
+    t0 := time.now_ms()
+    pos := positional_args(args)
+    if pos.len == 0 {
+        print(ansi_red("error: `decode` requires a DNA string or FASTA file path"))
+    } else {
+        target := pos[0]
+        min_aa := parse_i64_or(flag_value(args, "--min-aa", ""), 10)
+        custom_pat := flag_value(args, "--pattern", "")
+
+        genes: List<GeneSummary> := []
+        if fs.exists(target) {
+            recs := load_fasta_records(target)
+            for r in recs {
+                genes.push(analyze_gene(r.id, r.seq, min_aa, custom_pat))
+            }
+        } else {
+            genes.push(analyze_gene("CLI_INPUT", target, min_aa, custom_pat))
+        }
+
+        for g in genes {
+            print_gene_report(g, 6)
+        }
+
+        elapsed := time.now_ms() - t0
+        print("")
+        print(ansi_cyan("Decoded " + str(genes.len) + " sequence(s) in " + format_duration_ms(elapsed)))
+        compares: List<CompareSummary> := []
+        write_optional_exports(args, "GeneScope Decode Report", genes, compares, false, empty_qc(), false, empty_kmer(9), elapsed)
+    }
+}
+
+fn cmd_analyze(args: List<str>) -> void {
+    t0 := time.now_ms()
+    pos := positional_args(args)
+    if pos.len == 0 {
+        print(ansi_red("error: `analyze` requires a FASTA file path"))
+    } else {
+        min_aa := parse_i64_or(flag_value(args, "--min-aa", ""), 15)
+        custom_pat := flag_value(args, "--pattern", "")
+        recs := load_fasta_records(pos[0])
+        genes: List<GeneSummary> := []
+        for r in recs {
+            g := analyze_gene(r.id, r.seq, min_aa, custom_pat)
+            genes.push(g)
+            print_gene_report(g, 5)
+        }
+        elapsed := time.now_ms() - t0
+        print("")
+        print(ansi_cyan("Analyzed " + str(genes.len) + " contig(s) in " + format_duration_ms(elapsed)))
+        compares: List<CompareSummary> := []
+        write_optional_exports(args, "GeneScope FASTA Analysis", genes, compares, false, empty_qc(), false, empty_kmer(9), elapsed)
+    }
+}
+
+fn cmd_compare(args: List<str>) -> void {
+    t0 := time.now_ms()
+    pos := positional_args(args)
+    if pos.len < 2 {
+        print(ansi_red("error: `compare` requires <ref.fasta> <sample.fasta>"))
+    } else {
+        refs := load_fasta_records(pos[0])
+        samps := load_fasta_records(pos[1])
+        compares: List<CompareSummary> := []
+        n := if refs.len < samps.len { refs.len } else { samps.len }
+        for i in 0..n {
+            r := refs[i]
+            s := samps[i]
+            c := compare_gene(r.id, r.seq, s.seq)
+            compares.push(c)
+            print_compare_report(c)
+        }
+        elapsed := time.now_ms() - t0
+        print("")
+        print(ansi_cyan("Compared " + str(compares.len) + " gene pair(s) in " + format_duration_ms(elapsed)))
+        genes: List<GeneSummary> := []
+        write_optional_exports(args, "GeneScope Variant Report", genes, compares, false, empty_qc(), false, empty_kmer(9), elapsed)
+    }
+}
+
+fn cmd_qc(args: List<str>) -> void {
+    t0 := time.now_ms()
+    pos := positional_args(args)
+    if pos.len == 0 {
+        print(ansi_red("error: `qc` requires a FASTQ file path"))
+    } else {
+        in_path := pos[0]
+        min_q := parse_i64_or(flag_value(args, "--min-q", ""), 20)
+        min_len := parse_i64_or(flag_value(args, "--min-len", ""), 30)
+        trim_out := flag_value(args, "--trim-out", "")
+
+        match stream_fastq_qc(in_path, float(min_q)) {
+            Ok(raw_qc) => {
+                print_qc_report("Raw " + in_path, raw_qc)
+                mut final_qc := raw_qc
+                if trim_out.byte_len > 0 {
+                    match trim_fastq_file(in_path, trim_out, min_q, min_len) {
+                        Ok(tqc) => {
+                            final_qc = tqc
+                            print_qc_report("Trimmed -> " + trim_out, tqc)
+                        }
+                        Err(te) => print(ansi_red("Trim error: " + str(te))),
+                    }
+                }
+                elapsed := time.now_ms() - t0
+                print("")
+                print(ansi_cyan("FASTQ QC completed in " + format_duration_ms(elapsed)))
+                genes: List<GeneSummary> := []
+                compares: List<CompareSummary> := []
+                write_optional_exports(args, "GeneScope FASTQ QC Report", genes, compares, true, final_qc, false, empty_kmer(9), elapsed)
+            }
+            Err(e) => print(ansi_red("FASTQ QC error: " + str(e))),
+        }
+    }
+}
+
+fn cmd_kmer(args: List<str>) -> void {
+    t0 := time.now_ms()
+    pos := positional_args(args)
+    if pos.len == 0 {
+        print(ansi_red("error: `kmer` requires a FASTA or FASTQ file path"))
+    } else {
+        path := pos[0]
+        k := parse_i64_or(flag_value(args, "-k", ""), 9)
+        top_n := parse_i64_or(flag_value(args, "--top", ""), 12)
+
+        seqs: List<str> := []
+        mut load_ok := true
+        if path.ends_with(".fastq") or path.ends_with(".fq") {
+            match parse_fastq_file(path) {
+                Ok(fq) => {
+                    for r in fq { seqs.push(r.seq) }
+                }
+                Err(e) => {
+                    print(ansi_red("Error reading FASTQ: " + str(e)))
+                    load_ok = false
+                }
+            }
+        } else {
+            for r in load_fasta_records(path) {
+                seqs.push(r.seq)
+            }
+        }
+
+        if load_ok {
+            kr := analyze_kmers(seqs, k, top_n)
+            print_kmer_report(kr)
+            elapsed := time.now_ms() - t0
+            print("")
+            print(ansi_cyan("K-mer profiling completed in " + format_duration_ms(elapsed)))
+            genes: List<GeneSummary> := []
+            compares: List<CompareSummary> := []
+            write_optional_exports(args, "GeneScope K-mer Report", genes, compares, false, empty_qc(), true, kr, elapsed)
+        }
+    }
+}
+
+fn cmd_motif(args: List<str>) -> void {
+    t0 := time.now_ms()
+    pos := positional_args(args)
+    if pos.len == 0 {
+        print(ansi_red("error: `motif` requires a FASTA file or DNA string"))
+    } else {
+        target := pos[0]
+        pat := flag_value(args, "--pattern", "")
+        recs := if fs.exists(target) { load_fasta_records(target) } else { [FastaRecord("CLI_INPUT", target)] }
+
+        for r in recs {
+            g := analyze_gene(r.id, r.seq, 15, pat)
+            print("")
+            print(ansi_cyan(">> MOTIFS IN " + g.id) + " (" + str(g.length) + " bp, found " + str(g.motifs.len) + ")")
+            for mh in g.motifs {
+                print("   [" + mh.category + "] " + mh.name + " (" + mh.pattern + ") at pos=" + str(mh.pos0 + 1) + " strand=" + mh.strand)
+            }
+        }
+        print("")
+        print(ansi_cyan("Motif scan finished in " + format_duration_ms(time.now_ms() - t0)))
+    }
+}
+
+fn cmd_demo(args: List<str>) -> void {
+    t0 := time.now_ms()
+    data_dir := resolve_data_dir()
+    ref_path := data_dir + "/ref_gene.fasta"
+    pat_path := data_dir + "/patient_sample.fasta"
+    fq_path := data_dir + "/sample_reads.fastq"
+
+    if not fs.exists(ref_path) {
+        print(ansi_red("Demo data not found at `" + ref_path + "`"))
+    } else {
+        print_banner("GeneScope v1.0.0 — Full Clinical Gene Decoding Demo", "Astez " + str(os.platform()) + " | 6-Frame ORF + SNP Annotation + FASTQ QC + K-mer")
+
+        min_aa := parse_i64_or(flag_value(args, "--min-aa", ""), 15)
+        refs := load_fasta_records(ref_path)
+        samps := load_fasta_records(pat_path)
+
+        genes: List<GeneSummary> := []
+        ref_seqs: List<str> := []
+        for r in refs {
+            g := analyze_gene(r.id, r.seq, min_aa, "")
+            genes.push(g)
+            ref_seqs.push(g.dna)
+            print_gene_report(g, 3)
+        }
+
+        compares: List<CompareSummary> := []
+        n_cmp := if refs.len < samps.len { refs.len } else { samps.len }
+        for i in 0..n_cmp {
+            c := compare_gene(refs[i].id, refs[i].seq, samps[i].seq)
+            compares.push(c)
+            print_compare_report(c)
+        }
+
+        mut qc := empty_qc()
+        mut has_qc := false
+        if fs.exists(fq_path) {
+            match stream_fastq_qc(fq_path, 20.0) {
+                Ok(q) => {
+                    qc = q
+                    has_qc = true
+                    print_qc_report("Bundled sample_reads.fastq", q)
+                }
+                Err(e) => print(ansi_red("QC warning: " + str(e))),
+            }
+        }
+
+        k := parse_i64_or(flag_value(args, "-k", ""), 9)
+        kr := analyze_kmers(ref_seqs, k, 8)
+        print_kmer_report(kr)
+
+        elapsed := time.now_ms() - t0
+        print("")
+        print(ansi_green("GeneScope demo completed cleanly in " + format_duration_ms(elapsed)))
+        write_optional_exports(args, "GeneScope Clinical Genomics Report", genes, compares, has_qc, qc, true, kr, elapsed)
+    }
+}
+
+fn cmd_interactive() -> void {
+    print_banner("GeneScope Interactive Console", "Type a DNA sequence or 'demo' / 'quit'")
+    while true {
+        print("")
+        print("[1] Decode DNA/RNA sequence   [2] Compare Ref vs Sample DNA   [3] Run Demo   [q] Quit")
+        choice := input("genescope> ").trim()
+        if choice == "q" or choice == "quit" or choice == "exit" {
+            print("Bye!")
+            break
+        } elif choice == "3" or choice == "demo" {
+            cmd_demo(["demo"])
+        } elif choice == "2" {
+            r := sanitize_dna(input("Reference DNA : "))
+            s := sanitize_dna(input("Sample DNA    : "))
+            if r.byte_len > 0 and s.byte_len > 0 {
+                c := compare_gene("INTERACTIVE", r, s)
+                print_compare_report(c)
+            }
+        } elif choice == "1" {
+            seq := sanitize_dna(input("Enter DNA/RNA : "))
+            if seq.byte_len > 0 {
+                g := analyze_gene("INTERACTIVE", seq, 3, "")
+                print_gene_report(g, 6)
+            }
+        } elif sanitize_dna(choice).byte_len >= 6 {
+            g := analyze_gene("QUICK_SEQ", choice, 3, "")
+            print_gene_report(g, 6)
+        } else {
+            print("Unknown option. Choose 1, 2, 3, or q.")
+        }
+    }
+}
+
+fn run_cli() -> void {
+    args := extract_cli_args()
+    if args.len == 0 or has_flag(args, "-h") or has_flag(args, "--help") or args[0] == "help" {
+        print_help()
+    } elif has_flag(args, "-V") or has_flag(args, "--version") or args[0] == "version" {
+        print("genescope 1.0.0 (Astez Bioinformatics Suite)")
+    } else {
+        cmd := args[0]
+        if cmd == "demo" {
+            cmd_demo(args)
+        } elif cmd == "decode" {
+            cmd_decode(args)
+        } elif cmd == "analyze" {
+            cmd_analyze(args)
+        } elif cmd == "compare" {
+            cmd_compare(args)
+        } elif cmd == "qc" {
+            cmd_qc(args)
+        } elif cmd == "kmer" {
+            cmd_kmer(args)
+        } elif cmd == "motif" {
+            cmd_motif(args)
+        } elif cmd == "interactive" {
+            cmd_interactive()
+        } else {
+            synthetic := ["decode", cmd]
+            cmd_decode(synthetic)
+        }
+    }
+}
+
+run_cli()

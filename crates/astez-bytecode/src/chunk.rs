@@ -19,6 +19,7 @@ pub struct TypeDesc {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Constant {
     Int(i64),
+    UInt(u64),
     Float(f64),
     Bool(bool),
     Nil,

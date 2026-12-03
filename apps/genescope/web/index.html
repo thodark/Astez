@@ -1,0 +1,942 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>GeneScope Live Studio — Astez (.az) Genomics & Clinical Engine</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --bg-elev: #0e1626;
+    --bg-card: #121c30;
+    --bg-input: #0a101d;
+    --border: #21304d;
+    --border-hi: #38bdf8;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --cyan: #38bdf8;
+    --indigo: #818cf8;
+    --green: #34d399;
+    --yellow: #fbbf24;
+    --red: #f87171;
+    --purple: #c084fc;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(circle at top right, #111c36 0%, var(--bg) 55%);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    min-height: 100vh;
+  }
+  code, pre, textarea.mono {
+    font-family: 'Cascadia Code', 'Fira Code', Consolas, monospace;
+  }
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    backdrop-filter: blur(12px);
+    background: rgba(7, 11, 20, 0.86);
+    border-bottom: 1px solid var(--border);
+    padding: 14px 28px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .brand-logo {
+    width: 38px;
+    height: 38px;
+    border-radius: 10px;
+    background: linear-gradient(135deg, #0ea5e9, #7c3aed);
+    display: grid;
+    place-items: center;
+    font-weight: 800;
+    font-size: 17px;
+    color: #fff;
+    box-shadow: 0 4px 18px rgba(56, 189, 248, 0.25);
+  }
+  .brand h1 {
+    margin: 0;
+    font-size: 19px;
+    letter-spacing: -0.02em;
+  }
+  .brand small {
+    color: var(--muted);
+    font-size: 12px;
+    display: block;
+  }
+  .status-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+  }
+  .pill {
+    padding: 5px 11px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 600;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+  .pill.live { border-color: rgba(52, 211, 153, 0.5); color: var(--green); }
+  .pill.latency { border-color: rgba(56, 189, 248, 0.45); color: var(--cyan); }
+
+  .container {
+    max-width: 1320px;
+    margin: 0 auto;
+    padding: 22px 24px 48px;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 20px;
+  }
+  .tab-btn {
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--muted);
+    padding: 10px 16px;
+    border-radius: 10px;
+    font-weight: 600;
+    font-size: 14px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .tab-btn:hover { border-color: var(--cyan); color: var(--text); }
+  .tab-btn.active {
+    background: linear-gradient(135deg, rgba(14,165,233,0.2), rgba(124,58,237,0.22));
+    border-color: var(--cyan);
+    color: #fff;
+    box-shadow: 0 0 0 1px rgba(56,189,248,0.25);
+  }
+
+  .panel { display: none; }
+  .panel.active { display: block; }
+
+  .card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 18px 20px;
+    margin-bottom: 18px;
+  }
+  .card h2, .card h3 {
+    margin: 0 0 12px;
+    font-size: 16px;
+    color: #f8fafc;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+    gap: 16px;
+  }
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+  }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  .kpi {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+  }
+  .kpi .label { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+  .kpi .val { font-size: 20px; font-weight: 700; margin-top: 4px; color: var(--cyan); }
+  .kpi .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
+  textarea, input, select {
+    width: 100%;
+    background: var(--bg-input);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-size: 13px;
+    outline: none;
+  }
+  textarea:focus, input:focus, select:focus { border-color: var(--cyan); }
+  textarea.mono { min-height: 150px; resize: vertical; line-height: 1.45; }
+
+  .toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: end;
+    margin-top: 12px;
+  }
+  .field-sm { width: 140px; }
+  .field-md { width: 220px; }
+  .btn {
+    border: 1px solid var(--border);
+    background: var(--bg-elev);
+    color: var(--text);
+    padding: 9px 15px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.14s ease;
+  }
+  .btn:hover { border-color: var(--cyan); color: #fff; }
+  .btn.primary {
+    background: linear-gradient(135deg, #0284c7, #6366f1);
+    border-color: transparent;
+    color: #fff;
+  }
+  .btn.primary:hover { filter: brightness(1.1); }
+  .btn.warn {
+    border-color: rgba(251, 191, 36, 0.5);
+    color: var(--yellow);
+  }
+  .btn.danger {
+    border-color: rgba(248, 113, 113, 0.55);
+    color: var(--red);
+  }
+
+  .preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 10px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    color: var(--muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+  }
+
+  .badge {
+    display: inline-block;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 700;
+  }
+  .b-high { background: rgba(248, 113, 113, 0.16); color: var(--red); border: 1px solid rgba(248, 113, 113, 0.45); }
+  .b-mod  { background: rgba(251, 191, 36, 0.14); color: var(--yellow); border: 1px solid rgba(251, 191, 36, 0.45); }
+  .b-low  { background: rgba(52, 211, 153, 0.14); color: var(--green); border: 1px solid rgba(52, 211, 153, 0.45); }
+  .b-info { background: rgba(56, 189, 248, 0.14); color: var(--cyan); border: 1px solid rgba(56, 189, 248, 0.4); }
+
+  .seq-box {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    font-size: 12px;
+    line-height: 1.5;
+    overflow-x: auto;
+    white-space: pre;
+    margin: 8px 0;
+  }
+  .bar-track {
+    background: var(--bg-input);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    height: 12px;
+    overflow: hidden;
+    flex: 1;
+  }
+  .bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #0ea5e9, #818cf8);
+  }
+  .disclaimer {
+    background: rgba(251, 191, 36, 0.1);
+    border: 1px solid rgba(251, 191, 36, 0.4);
+    color: #fde68a;
+    border-radius: 10px;
+    padding: 11px 15px;
+    font-size: 13px;
+    margin-bottom: 16px;
+  }
+  .result-banner {
+    border-radius: 10px;
+    padding: 13px 15px;
+    margin-top: 12px;
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .result-banner.ok {
+    background: rgba(52, 211, 153, 0.12);
+    border: 1px solid rgba(52, 211, 153, 0.45);
+    color: #a7f3d0;
+  }
+  .result-banner.err {
+    background: rgba(248, 113, 113, 0.14);
+    border: 1px solid rgba(248, 113, 113, 0.5);
+    color: #fecaca;
+  }
+  .motif-wrap {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .muted { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">Az</div>
+      <div>
+        <h1>GeneScope Live Studio</h1>
+        <small>100% Astez (.az) Genomics, Alignment, FASTQ QC &amp; Validated Clinical Engine</small>
+      </div>
+    </div>
+    <div class="status-pills">
+      <span id="pill-engine" class="pill live">Engine: Connecting...</span>
+      <span id="pill-platform" class="pill">Platform: —</span>
+      <span id="pill-latency" class="pill latency">Last run: —</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="decode">1. Decode Gene &amp; ORFs</button>
+      <button class="tab-btn" data-tab="compare">2. Compare &amp; Clinical Variants</button>
+      <button class="tab-btn" data-tab="qc">3. FASTQ QC &amp; 2-Bit K-mer</button>
+      <button class="tab-btn" data-tab="clinical">4. Clinical Safety Lab (Result !)</button>
+    </nav>
+
+    <!-- TAB 1: DECODE -->
+    <section id="tab-decode" class="panel active">
+      <div class="card">
+        <h2>
+          <span>Input DNA / RNA / FASTA</span>
+          <span class="muted">POST /api/decode</span>
+        </h2>
+        <div class="preset-row">
+          <button class="btn" id="btn-preset-hbb">Load HBB (Hemoglobin Beta)</button>
+          <button class="btn" id="btn-preset-tp53">Load TP53 DBD</button>
+          <button class="btn" id="btn-preset-cov2">Load SARS-CoV-2 RBD</button>
+          <button class="btn" id="btn-preset-all">Load All 3 Bundled Contigs</button>
+        </div>
+        <textarea id="decode-input" class="mono" placeholder="Paste FASTA (>GeneName...) or raw DNA/RNA sequence..."></textarea>
+        <div class="toolbar">
+          <div class="field-sm">
+            <label for="decode-min-aa">Min ORF (aa)</label>
+            <input id="decode-min-aa" type="number" value="15" min="3" max="500" />
+          </div>
+          <div class="field-md">
+            <label for="decode-motif">Custom Motif (optional)</label>
+            <input id="decode-motif" type="text" value="GAATTC" placeholder="e.g. GAATTC or TATAAA" />
+          </div>
+          <button class="btn primary" id="btn-run-decode">Decode in Astez</button>
+        </div>
+      </div>
+      <div id="decode-results"></div>
+    </section>
+
+    <!-- TAB 2: COMPARE -->
+    <section id="tab-compare" class="panel">
+      <div class="card">
+        <h2>
+          <span>Reference vs Patient Variant Caller (Smith-Waterman + HGVS)</span>
+          <span class="muted">POST /api/compare</span>
+        </h2>
+        <div class="grid-2">
+          <div>
+            <label for="cmp-ref">Reference FASTA / DNA</label>
+            <textarea id="cmp-ref" class="mono"></textarea>
+          </div>
+          <div>
+            <label for="cmp-sample">Patient Sample FASTA / DNA</label>
+            <textarea id="cmp-sample" class="mono"></textarea>
+          </div>
+        </div>
+        <div class="toolbar">
+          <button class="btn primary" id="btn-run-compare">Run Alignment &amp; Variant Calling</button>
+          <button class="btn" id="btn-reload-compare">Reset Bundled HBB Sickle-Cell / TP53 Demo</button>
+        </div>
+      </div>
+      <div id="compare-results"></div>
+    </section>
+
+    <!-- TAB 3: FASTQ QC & KMER -->
+    <section id="tab-qc" class="panel">
+      <div class="card">
+        <h2>
+          <span>FASTQ Phred Quality Control &amp; Canonical 2-Bit K-mer Spectrum</span>
+          <span class="muted">POST /api/qc</span>
+        </h2>
+        <label for="qc-input">FASTQ Reads Input</label>
+        <textarea id="qc-input" class="mono"></textarea>
+        <div class="toolbar">
+          <div class="field-sm">
+            <label for="qc-min-q">Min Phred Q</label>
+            <input id="qc-min-q" type="number" value="20" min="0" max="42" />
+          </div>
+          <div class="field-sm">
+            <label for="qc-k">K-mer (1..31)</label>
+            <input id="qc-k" type="number" value="9" min="1" max="31" />
+          </div>
+          <div class="field-sm">
+            <label for="qc-top">Top N K-mers</label>
+            <input id="qc-top" type="number" value="12" min="1" max="50" />
+          </div>
+          <button class="btn primary" id="btn-run-qc">Run FASTQ QC &amp; K-mer</button>
+        </div>
+      </div>
+      <div id="qc-results"></div>
+    </section>
+
+    <!-- TAB 4: CLINICAL SAFETY LAB -->
+    <section id="tab-clinical" class="panel">
+      <div class="disclaimer">
+        <strong>Research &amp; Validation Notice:</strong> <code>bioaz.clinical</code> implements published formulas (NEWS2, 2021 CKD-EPI eGFR, Bazett/Fridericia QTc, MAP, BMI, 1-Compartment PK) strictly for research, education, and internal tooling — NOT certified CDSS for direct patient care. Every function returns <code>T ! str</code> and explicitly rejects <code>NaN</code>, <code>Inf</code>, and out-of-range inputs instead of defaulting them to 0.
+      </div>
+
+      <div class="grid-2">
+        <!-- NEWS2 -->
+        <div class="card">
+          <h2><span>NEWS2 Early Warning Score</span><span class="badge b-info">i64 ! str</span></h2>
+          <div class="grid-3">
+            <div><label>Resp Rate (/min)</label><input id="n2-rr" type="text" value="16" /></div>
+            <div><label>SpO2 (%)</label><input id="n2-spo2" type="text" value="98" /></div>
+            <div><label>Sys BP (mmHg)</label><input id="n2-sbp" type="text" value="120" /></div>
+            <div><label>Pulse (bpm)</label><input id="n2-pulse" type="text" value="75" /></div>
+            <div><label>Temp (C)</label><input id="n2-temp" type="text" value="36.8" /></div>
+            <div>
+              <label>Conscious / On O2</label>
+              <select id="n2-flags">
+                <option value="alert_room" selected>Alert + Room Air</option>
+                <option value="alert_o2">Alert + On O2</option>
+                <option value="cvpu_room">CVPU + Room Air</option>
+                <option value="cvpu_o2">CVPU + On O2</option>
+              </select>
+            </div>
+          </div>
+          <div class="toolbar">
+            <button class="btn primary" id="btn-calc-news2">Compute NEWS2</button>
+            <button class="btn warn" id="btn-n2-high">Preset High-Risk Vitals</button>
+            <button class="btn danger" id="btn-n2-nan">Test Bug Fix: temp = NaN</button>
+          </div>
+          <div id="out-news2"></div>
+        </div>
+
+        <!-- CKD-EPI & BMI -->
+        <div class="card">
+          <h2><span>CKD-EPI 2021 eGFR &amp; BMI</span><span class="badge b-info">f64 ! str</span></h2>
+          <div class="grid-2">
+            <div>
+              <label>Creatinine (mg/dL)</label><input id="egfr-cr" type="text" value="0.9" />
+              <label style="margin-top:8px;">Age (18..120)</label><input id="egfr-age" type="text" value="45" />
+              <label style="margin-top:8px;">Sex</label>
+              <select id="egfr-sex"><option value="false">Male</option><option value="true">Female</option></select>
+              <div class="toolbar">
+                <button class="btn primary" id="btn-calc-egfr">Compute eGFR</button>
+                <button class="btn danger" id="btn-egfr-neg">Test Age = -30</button>
+              </div>
+              <div id="out-egfr"></div>
+            </div>
+            <div>
+              <label>Weight (kg)</label><input id="bmi-w" type="text" value="70" />
+              <label style="margin-top:8px;">Height (m)</label><input id="bmi-h" type="text" value="1.75" />
+              <div class="toolbar">
+                <button class="btn primary" id="btn-calc-bmi">Compute BMI</button>
+                <button class="btn danger" id="btn-bmi-zero">Test Height = 0</button>
+              </div>
+              <div id="out-bmi"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid-2">
+        <!-- QTc -->
+        <div class="card">
+          <h2><span>QTc (Bazett &amp; Fridericia)</span><span class="badge b-info">f64 ! str</span></h2>
+          <div class="grid-2">
+            <div><label>QT Interval (ms)</label><input id="qtc-qt" type="text" value="400" /></div>
+            <div><label>RR Interval (sec)</label><input id="qtc-rr" type="text" value="0.85" /></div>
+          </div>
+          <div class="toolbar">
+            <button class="btn primary" id="btn-calc-qtc">Compute QTc</button>
+            <button class="btn danger" id="btn-qtc-zero">Test RR = 0</button>
+          </div>
+          <div id="out-qtc"></div>
+        </div>
+
+        <!-- MAP & PK -->
+        <div class="card">
+          <h2><span>Mean Arterial Pressure (MAP) &amp; 1-Comp PK</span><span class="badge b-info">f64 ! str</span></h2>
+          <div class="grid-2">
+            <div>
+              <label>Systolic (mmHg)</label><input id="map-sys" type="text" value="120" />
+              <label style="margin-top:8px;">Diastolic (mmHg)</label><input id="map-dia" type="text" value="80" />
+              <div class="toolbar">
+                <button class="btn primary" id="btn-calc-map">Compute MAP</button>
+                <button class="btn danger" id="btn-map-bad">Test Sys &lt; Dia</button>
+              </div>
+              <div id="out-map"></div>
+            </div>
+            <div>
+              <label>Initial Conc C0</label><input id="pk-c0" type="text" value="100" />
+              <label style="margin-top:8px;">Half-life (h) / Time (h)</label>
+              <div style="display:flex; gap:8px;">
+                <input id="pk-hl" type="text" value="4.0" />
+                <input id="pk-t" type="text" value="6.0" />
+              </div>
+              <div class="toolbar">
+                <button class="btn primary" id="btn-calc-pk">Compute C(t)</button>
+                <button class="btn danger" id="btn-pk-nan">Test C0 = NaN</button>
+              </div>
+              <div id="out-pk"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+<script>
+const STATE = { presets: null, splitContigs: {} };
+
+function esc(v) {
+  return String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function splitFastaMap(text) {
+  const out = {};
+  let cur = null;
+  for (const line of String(text || '').split(/\r?\n/)) {
+    if (line.startsWith('>')) {
+      const id = line.slice(1).trim().split(/\s+/)[0];
+      cur = id;
+      out[cur] = line + '\n';
+    } else if (cur) {
+      out[cur] += line + '\n';
+    }
+  }
+  return out;
+}
+
+async function apiPost(url, payload) {
+  const t0 = performance.now();
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json();
+  const dt = Math.round(performance.now() - t0);
+  const srv = data.elapsed_ms !== undefined ? `Astez: ${data.elapsed_ms} ms (RTT ${dt} ms)` : `RTT ${dt} ms`;
+  document.getElementById('pill-latency').textContent = srv;
+  return data;
+}
+
+// Tabs
+document.querySelectorAll('.tab-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('tab-' + btn.dataset.tab).classList.add('active');
+  });
+});
+
+function renderDecode(data) {
+  const root = document.getElementById('decode-results');
+  if (!data.ok) {
+    root.innerHTML = `<div class="result-banner err">${esc(data.error)}</div>`;
+    return;
+  }
+  if (!data.genes || data.genes.length === 0) {
+    root.innerHTML = `<div class="result-banner err">No valid DNA/RNA nucleotides found in input.</div>`;
+    return;
+  }
+  root.innerHTML = data.genes.map(g => {
+    const pp = g.protein_profile;
+    const orfRows = g.orfs.length
+      ? g.orfs.slice(0, 8).map(o => `
+        <tr>
+          <td><code>${o.strand > 0 ? '+' : '-'}F${o.frame}</code></td>
+          <td><code>${o.start}..${o.end}</code></td>
+          <td><strong>${o.aa_len} aa</strong></td>
+          <td><code style="word-break:break-all;">${esc(o.protein)}</code></td>
+        </tr>`).join('')
+      : `<tr><td colspan="4" class="muted">No ORF &gt;= threshold in 6 frames.</td></tr>`;
+
+    const motifBadges = g.motifs.length
+      ? g.motifs.map(m => `<span class="badge b-info">${esc(m.name)} @ ${m.pos0 + 1} (${esc(m.strand)})</span>`).join('')
+      : `<span class="muted">No motifs matched.</span>`;
+
+    const codonRows = g.top_codons.map(c => `
+      <tr>
+        <td><code>${esc(c.codon)}</code></td>
+        <td><strong>${esc(c.aa)}</strong></td>
+        <td>${c.count}</td>
+        <td>${Number(c.pct).toFixed(2)}%</td>
+      </tr>`).join('');
+
+    return `
+      <div class="card">
+        <h2>
+          <span>Gene: <code>${esc(g.id)}</code></span>
+          <span class="badge b-low">CRC32: 0x${esc(g.crc32_hex)}</span>
+        </h2>
+        <div class="kpi-grid">
+          <div class="kpi"><div class="label">Length</div><div class="val">${g.length} bp</div></div>
+          <div class="kpi"><div class="label">GC / AT</div><div class="val">${Number(g.gc_pct).toFixed(2)}%</div><div class="sub">AT ${Number(g.at_pct).toFixed(2)}%</div></div>
+          <div class="kpi"><div class="label">Shannon Entropy</div><div class="val">${Number(g.entropy_bits).toFixed(3)}</div><div class="sub">bits / base</div></div>
+          <div class="kpi"><div class="label">Melting Temp Tm</div><div class="val">${Number(g.tm_celsius).toFixed(2)} C</div></div>
+          <div class="kpi"><div class="label">ORFs (6-frame)</div><div class="val">${g.orfs.length}</div></div>
+          <div class="kpi"><div class="label">Primary Protein</div><div class="val">${pp.aa_len} aa</div><div class="sub">${Number(pp.mw_kda).toFixed(2)} kDa | GRAVY ${Number(pp.gravy).toFixed(2)}</div></div>
+        </div>
+        <div class="grid-2" style="margin-bottom:14px;">
+          <div>
+            <label>mRNA Preview (5'->3')</label>
+            <div class="seq-box"><code>${esc(g.rna_preview)}</code></div>
+          </div>
+          <div>
+            <label>Reverse Complement (3'->5')</label>
+            <div class="seq-box"><code>${esc(g.rev_comp_preview)}</code></div>
+          </div>
+        </div>
+        <h3><span>6-Frame Open Reading Frames (ORFs)</span><span class="muted">Net charge pH 7.4: ${Number(pp.net_charge_ph7).toFixed(2)} | Hydrophobic=${pp.hydrophobic} Polar=${pp.polar} Acidic=${pp.acidic} Basic=${pp.basic}</span></h3>
+        <table>
+          <thead><tr><th>Frame</th><th>Span</th><th>Length</th><th>Translated Protein</th></tr></thead>
+          <tbody>${orfRows}</tbody>
+        </table>
+        <div class="grid-2" style="margin-top:16px;">
+          <div>
+            <h3>Restriction Sites, Promoters &amp; Motifs (${g.motifs.length})</h3>
+            <div class="motif-wrap">${motifBadges}</div>
+          </div>
+          <div>
+            <h3>Top Codon Usage</h3>
+            <table>
+              <thead><tr><th>Codon</th><th>AA</th><th>Count</th><th>Share</th></tr></thead>
+              <tbody>${codonRows}</tbody>
+            </table>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+}
+
+function renderCompare(data) {
+  const root = document.getElementById('compare-results');
+  if (!data.ok) {
+    root.innerHTML = `<div class="result-banner err">${esc(data.error)}</div>`;
+    return;
+  }
+  root.innerHTML = data.comparisons.map(c => {
+    const varRows = c.variants.length
+      ? c.variants.map(v => {
+        const bCls = v.severity === 'HIGH' ? 'b-high' : (v.severity === 'MODERATE' ? 'b-mod' : 'b-low');
+        return `
+          <tr>
+            <td><strong>${v.pos1}</strong></td>
+            <td><code>${esc(v.ref_base)} &gt; ${esc(v.alt_base)}</code> (${esc(v.kind)})</td>
+            <td><code>${esc(v.codon_change)}</code></td>
+            <td><code>${esc(v.protein_change)}</code></td>
+            <td><strong>${esc(v.effect)}</strong></td>
+            <td><span class="badge ${bCls}">${esc(v.severity)}</span></td>
+            <td>${esc(v.biochem_shift)}</td>
+          </tr>`;
+      }).join('')
+      : `<tr><td colspan="7" class="muted">Zero SNPs detected — sequences are identical.</td></tr>`;
+
+    return `
+      <div class="card">
+        <h2>
+          <span>Contig: <code>${esc(c.contig)}</code></span>
+          <span class="badge b-info">SW Score: ${c.sw_score} | Identity: ${Number(c.sw_identity_pct).toFixed(2)}%</span>
+        </h2>
+        <div class="kpi-grid">
+          <div class="kpi"><div class="label">Ref / Sample</div><div class="val">${c.ref_len} / ${c.sample_len}</div><div class="sub">base pairs</div></div>
+          <div class="kpi"><div class="label">Total SNPs</div><div class="val">${c.total_snps}</div><div class="sub">Ti=${c.ti_count} / Tv=${c.tv_count}</div></div>
+          <div class="kpi"><div class="label">Ti / Tv Ratio</div><div class="val">${Number(c.ti_tv).toFixed(2)}</div></div>
+          <div class="kpi"><div class="label">HIGH (Nonsense)</div><div class="val" style="color:var(--red);">${c.nonsense_count}</div></div>
+          <div class="kpi"><div class="label">MODERATE (Missense)</div><div class="val" style="color:var(--yellow);">${c.missense_count}</div></div>
+          <div class="kpi"><div class="label">LOW (Syn/Noncod)</div><div class="val" style="color:var(--green);">${c.synonymous_count + c.noncoding_count}</div></div>
+        </div>
+        <label>Smith-Waterman Alignment Preview (<code>|</code> match, <code>:</code> transition, <code>.</code> transversion)</label>
+        <div class="seq-box">REF: ${esc(c.align_ref)}
+     ${esc(c.align_mid)}
+QRY: ${esc(c.align_qry)}</div>
+        <table>
+          <thead><tr><th>Pos</th><th>Base Change</th><th>Codon</th><th>HGVS Protein</th><th>Effect</th><th>Severity</th><th>Biochemical Shift</th></tr></thead>
+          <tbody>${varRows}</tbody>
+        </table>
+      </div>`;
+  }).join('');
+}
+
+function renderQc(data) {
+  const root = document.getElementById('qc-results');
+  if (!data.ok) {
+    root.innerHTML = `<div class="result-banner err">${esc(data.error)}</div>`;
+    return;
+  }
+  const q = data.qc;
+  const kr = data.kmer;
+  const maxCnt = kr.top.length ? kr.top[0].count : 1;
+  const kRows = kr.top.map(item => {
+    const w = Math.max(4, Math.round((item.count * 100) / maxCnt));
+    return `
+      <tr>
+        <td><code>${esc(item.seq)}</code></td>
+        <td><strong>${item.count}</strong></td>
+        <td>${Number(item.gc_pct).toFixed(1)}%</td>
+        <td style="width:50%;">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <div class="bar-track"><div class="bar-fill" style="width:${w}%;"></div></div>
+          </div>
+        </td>
+      </tr>`;
+  }).join('');
+
+  root.innerHTML = `
+    <div class="card">
+      <h2><span>Streaming FASTQ Summary</span><span class="badge b-low">Pass Rate: ${q.total_reads ? ((q.passed_reads * 100) / q.total_reads).toFixed(1) : '0.0'}%</span></h2>
+      <div class="kpi-grid">
+        <div class="kpi"><div class="label">Reads (Pass/Total)</div><div class="val">${q.passed_reads} / ${q.total_reads}</div></div>
+        <div class="kpi"><div class="label">Total Bases</div><div class="val">${q.total_bases} bp</div></div>
+        <div class="kpi"><div class="label">Mean Phred Q</div><div class="val">${Number(q.mean_quality).toFixed(2)}</div></div>
+        <div class="kpi"><div class="label">Q20 / Q30</div><div class="val">${q.total_bases ? ((q.q30_bases * 100) / q.total_bases).toFixed(1) : '0.0'}%</div><div class="sub">Q20 ${q.total_bases ? ((q.q20_bases * 100) / q.total_bases).toFixed(1) : '0.0'}%</div></div>
+        <div class="kpi"><div class="label">GC Content</div><div class="val">${Number(q.gc_pct).toFixed(2)}%</div></div>
+        <div class="kpi"><div class="label">Canonical ${kr.k}-mers</div><div class="val">${kr.unique_kmers}</div><div class="sub">Total ${kr.total_kmers} | Singletons ${kr.singleton_kmers}</div></div>
+      </div>
+      <h3>Top Canonical 2-Bit ${kr.k}-mers</h3>
+      <table>
+        <thead><tr><th>K-mer</th><th>Count</th><th>GC%</th><th>Relative Abundance</th></tr></thead>
+        <tbody>${kRows}</tbody>
+      </table>
+    </div>`;
+}
+
+function showClinResult(id, data, label) {
+  const el = document.getElementById(id);
+  if (data.ok) {
+    el.innerHTML = `<div class="result-banner ok">Ok(${esc(data.result)}) — ${esc(label)}</div>`;
+  } else {
+    el.innerHTML = `<div class="result-banner err">Err("${esc(data.error)}")</div>`;
+  }
+}
+
+async function runDecode() {
+  const fasta = document.getElementById('decode-input').value;
+  const min_aa = Number(document.getElementById('decode-min-aa').value) || 15;
+  const custom_motif = document.getElementById('decode-motif').value.trim();
+  const data = await apiPost('/api/decode', { fasta, min_aa, custom_motif });
+  renderDecode(data);
+}
+
+async function runCompare() {
+  const ref_fasta = document.getElementById('cmp-ref').value;
+  const sample_fasta = document.getElementById('cmp-sample').value;
+  const data = await apiPost('/api/compare', { ref_fasta, sample_fasta });
+  renderCompare(data);
+}
+
+async function runQc() {
+  const fastq = document.getElementById('qc-input').value;
+  const min_q = Number(document.getElementById('qc-min-q').value) || 20;
+  const k = Number(document.getElementById('qc-k').value) || 9;
+  const top_n = Number(document.getElementById('qc-top').value) || 12;
+  const data = await apiPost('/api/qc', { fastq, min_q, k, top_n });
+  renderQc(data);
+}
+
+async function init() {
+  try {
+    const res = await fetch('/api/presets');
+    const data = await res.json();
+    STATE.presets = data;
+    STATE.splitContigs = splitFastaMap(data.ref_fasta);
+    document.getElementById('pill-engine').textContent = 'Engine: Astez Register VM + bioaz';
+    document.getElementById('pill-platform').textContent = 'Platform: ' + (data.platform || 'unknown');
+
+    document.getElementById('decode-input').value = STATE.splitContigs.HBB_HUMAN_CDS || data.ref_fasta;
+    document.getElementById('cmp-ref').value = data.ref_fasta;
+    document.getElementById('cmp-sample').value = data.patient_fasta;
+    document.getElementById('qc-input').value = data.sample_fastq;
+
+    await runDecode();
+    await runCompare();
+    await runQc();
+  } catch (e) {
+    document.getElementById('pill-engine').textContent = 'Engine: Error connecting';
+    document.getElementById('decode-results').innerHTML = `<div class="result-banner err">Failed to contact Astez HTTP server: ${esc(e)}</div>`;
+  }
+}
+
+document.getElementById('btn-preset-hbb').onclick = () => {
+  document.getElementById('decode-input').value = STATE.splitContigs.HBB_HUMAN_CDS || '';
+  runDecode();
+};
+document.getElementById('btn-preset-tp53').onclick = () => {
+  document.getElementById('decode-input').value = STATE.splitContigs.TP53_HUMAN_DBD || '';
+  runDecode();
+};
+document.getElementById('btn-preset-cov2').onclick = () => {
+  document.getElementById('decode-input').value = STATE.splitContigs.COV2_SPIKE_RBD_MINI || '';
+  runDecode();
+};
+document.getElementById('btn-preset-all').onclick = () => {
+  document.getElementById('decode-input').value = STATE.presets ? STATE.presets.ref_fasta : '';
+  runDecode();
+};
+
+document.getElementById('btn-run-decode').onclick = runDecode;
+document.getElementById('btn-run-compare').onclick = runCompare;
+document.getElementById('btn-reload-compare').onclick = () => {
+  if (STATE.presets) {
+    document.getElementById('cmp-ref').value = STATE.presets.ref_fasta;
+    document.getElementById('cmp-sample').value = STATE.presets.patient_fasta;
+    runCompare();
+  }
+};
+document.getElementById('btn-run-qc').onclick = runQc;
+
+// Clinical Lab handlers
+async function calcNews2() {
+  const mode = document.getElementById('n2-flags').value;
+  const on_o2 = mode.endsWith('_o2');
+  const alert = mode.startsWith('alert_');
+  const data = await apiPost('/api/clinical', {
+    calc: 'news2',
+    resp_rate: document.getElementById('n2-rr').value,
+    spo2: document.getElementById('n2-spo2').value,
+    sys_bp: document.getElementById('n2-sbp').value,
+    pulse: document.getElementById('n2-pulse').value,
+    temp_c: document.getElementById('n2-temp').value,
+    on_o2,
+    alert
+  });
+  showClinResult('out-news2', data, 'NEWS2 Total Score');
+}
+document.getElementById('btn-calc-news2').onclick = calcNews2;
+document.getElementById('btn-n2-high').onclick = () => {
+  document.getElementById('n2-rr').value = '26';
+  document.getElementById('n2-spo2').value = '91';
+  document.getElementById('n2-sbp').value = '88';
+  document.getElementById('n2-pulse').value = '132';
+  document.getElementById('n2-temp').value = '39.4';
+  document.getElementById('n2-flags').value = 'cvpu_o2';
+  calcNews2();
+};
+document.getElementById('btn-n2-nan').onclick = () => {
+  document.getElementById('n2-temp').value = 'NaN';
+  calcNews2();
+};
+
+async function calcEgfr() {
+  const data = await apiPost('/api/clinical', {
+    calc: 'egfr',
+    creatinine: document.getElementById('egfr-cr').value,
+    age: document.getElementById('egfr-age').value,
+    is_female: document.getElementById('egfr-sex').value === 'true'
+  });
+  showClinResult('out-egfr', data, 'mL/min/1.73m2');
+}
+document.getElementById('btn-calc-egfr').onclick = calcEgfr;
+document.getElementById('btn-egfr-neg').onclick = () => {
+  document.getElementById('egfr-age').value = '-30';
+  calcEgfr();
+};
+
+async function calcBmi() {
+  const data = await apiPost('/api/clinical', {
+    calc: 'bmi',
+    weight_kg: document.getElementById('bmi-w').value,
+    height_m: document.getElementById('bmi-h').value
+  });
+  showClinResult('out-bmi', data, 'kg/m2');
+}
+document.getElementById('btn-calc-bmi').onclick = calcBmi;
+document.getElementById('btn-bmi-zero').onclick = () => {
+  document.getElementById('bmi-h').value = '0';
+  calcBmi();
+};
+
+async function calcQtc() {
+  const data = await apiPost('/api/clinical', {
+    calc: 'qtc',
+    qt_ms: document.getElementById('qtc-qt').value,
+    rr_sec: document.getElementById('qtc-rr').value
+  });
+  showClinResult('out-qtc', data, 'ms (Bazett / Fridericia)');
+}
+document.getElementById('btn-calc-qtc').onclick = calcQtc;
+document.getElementById('btn-qtc-zero').onclick = () => {
+  document.getElementById('qtc-rr').value = '0';
+  calcQtc();
+};
+
+async function calcMap() {
+  const data = await apiPost('/api/clinical', {
+    calc: 'map',
+    systolic: document.getElementById('map-sys').value,
+    diastolic: document.getElementById('map-dia').value
+  });
+  showClinResult('out-map', data, 'mmHg');
+}
+document.getElementById('btn-calc-map').onclick = calcMap;
+document.getElementById('btn-map-bad').onclick = () => {
+  document.getElementById('map-sys').value = '70';
+  document.getElementById('map-dia').value = '120';
+  calcMap();
+};
+
+async function calcPk() {
+  const data = await apiPost('/api/clinical', {
+    calc: 'pk',
+    c0: document.getElementById('pk-c0').value,
+    half_life_h: document.getElementById('pk-hl').value,
+    time_h: document.getElementById('pk-t').value
+  });
+  showClinResult('out-pk', data, 'C(t) Concentration');
+}
+document.getElementById('btn-calc-pk').onclick = calcPk;
+document.getElementById('btn-pk-nan').onclick = () => {
+  document.getElementById('pk-c0').value = 'NaN';
+  calcPk();
+};
+
+init();
+</script>
+</body>
+</html>

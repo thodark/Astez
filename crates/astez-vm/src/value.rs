@@ -1,8 +1,17 @@
 use std::fmt;
 
-/// Handle referencing a heap-allocated object inside [`crate::Heap`].
+/// Generational handle referencing a heap-allocated object inside [`crate::Heap`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ObjId(pub u32);
+pub struct ObjId {
+    pub index: u32,
+    pub generation: u16,
+}
+
+impl ObjId {
+    pub const fn new(index: u32, generation: u16) -> Self {
+        Self { index, generation }
+    }
+}
 
 /// Compact 64-bit NaN-boxed runtime value (`size_of::<Value>() == 8`, zero `unsafe`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -58,7 +67,7 @@ impl Value {
 
     #[inline(always)]
     pub const fn obj(id: ObjId) -> Self {
-        Self(TAG_OBJ | (id.0 as u64))
+        Self(TAG_OBJ | ((id.generation as u64) << 32) | (id.index as u64))
     }
 
     #[inline(always)]
@@ -132,7 +141,10 @@ impl Value {
     #[inline(always)]
     pub const fn as_obj(self) -> Option<ObjId> {
         if self.is_obj() {
-            Some(ObjId((self.0 & PAYLOAD_MASK) as u32))
+            Some(ObjId {
+                index: (self.0 & 0xffff_ffff) as u32,
+                generation: ((self.0 >> 32) & 0xffff) as u16,
+            })
         } else {
             None
         }
@@ -173,7 +185,7 @@ impl fmt::Debug for Value {
         } else if let Some(c) = self.as_char() {
             write!(f, "{:?}", c)
         } else if let Some(id) = self.as_obj() {
-            write!(f, "Obj({})", id.0)
+            write!(f, "Obj({}#{})", id.index, id.generation)
         } else {
             write!(f, "Value(0x{:016x})", self.0)
         }

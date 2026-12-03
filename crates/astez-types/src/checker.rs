@@ -36,6 +36,7 @@ struct Binding {
     ty: Ty,
     is_mut: bool,
     from_arena_depth: Option<usize>,
+    scope_arena_depth: usize,
 }
 
 /// Gradual type checker & zero-friction ownership verifier for Astez.
@@ -84,6 +85,7 @@ impl TypeChecker {
             },
             is_mut: false,
             from_arena_depth: None,
+            scope_arena_depth: 0,
         };
 
         g.insert("print".into(), any_fn(0, 16, Ty::Nil));
@@ -135,6 +137,7 @@ impl TypeChecker {
                 ty: Ty::Arena,
                 is_mut: false,
                 from_arena_depth: None,
+                scope_arena_depth: 0,
             },
         );
         for ns in ["math", "time", "fs", "json", "os", "http"] {
@@ -144,6 +147,7 @@ impl TypeChecker {
                     ty: Ty::Any,
                     is_mut: false,
                     from_arena_depth: None,
+                    scope_arena_depth: 0,
                 },
             );
         }
@@ -296,6 +300,7 @@ impl TypeChecker {
 
     fn define(&mut self, name: String, ty: Ty, is_mut: bool, from_arena_depth: Option<usize>) {
         self.static_owned_bindings += 1;
+        let scope_arena_depth = self.arena_depth;
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(
                 name,
@@ -303,8 +308,29 @@ impl TypeChecker {
                     ty,
                     is_mut,
                     from_arena_depth,
+                    scope_arena_depth,
                 },
             );
+        }
+    }
+
+    fn root_binding_scope_depth(&self, expr: &Expr) -> Option<(String, usize)> {
+        match &expr.kind {
+            ExprKind::Ident(id) => self
+                .lookup(&id.name)
+                .map(|b| (id.name.clone(), b.scope_arena_depth)),
+            ExprKind::Field { object, .. } | ExprKind::Index { object, .. } => {
+                self.root_binding_scope_depth(object)
+            }
+            _ => None,
+        }
+    }
+
+    fn merge_arena_depth(a: Option<usize>, b: Option<usize>) -> Option<usize> {
+        match (a, b) {
+            (Some(x), Some(y)) => Some(x.max(y)),
+            (Some(x), None) | (None, Some(x)) => Some(x),
+            (None, None) => None,
         }
     }
 
@@ -680,7 +706,10 @@ impl TypeChecker {
                     }
                     // Ownership escape check: cannot store inner-arena value into outer-scope variable
                     if let Some(va) = val_arena {
-                        if binding.from_arena_depth.unwrap_or(0) < va {
+                        let dest_depth = binding
+                            .from_arena_depth
+                            .unwrap_or(binding.scope_arena_depth);
+                        if dest_depth < va {
                             self.error(
                                 "E0311",
                                 format!(
@@ -707,6 +736,21 @@ impl TypeChecker {
                                 ),
                                 span,
                                 "declare the receiver as `mut self` to allow mutation",
+                            );
+                        }
+                    }
+                }
+                if let Some(va) = val_arena {
+                    if let Some((root_name, root_depth)) = self.root_binding_scope_depth(object) {
+                        if root_depth < va {
+                            self.error(
+                                "E0311",
+                                format!(
+                                    "arena-allocated value cannot escape into outer object `{}`",
+                                    root_name
+                                ),
+                                span,
+                                "allocated inside an inner `with arena` scope",
                             );
                         }
                     }
@@ -738,6 +782,21 @@ impl TypeChecker {
                 }
             }
             ExprKind::Index { object, index } => {
+                if let Some(va) = val_arena {
+                    if let Some((root_name, root_depth)) = self.root_binding_scope_depth(object) {
+                        if root_depth < va {
+                            self.error(
+                                "E0311",
+                                format!(
+                                    "arena-allocated value cannot escape into outer container `{}`",
+                                    root_name
+                                ),
+                                span,
+                                "allocated inside an inner `with arena` scope",
+                            );
+                        }
+                    }
+                }
                 self.check_expr(object);
                 self.check_expr(index);
             }
@@ -918,7 +977,7 @@ impl TypeChecker {
         match &expr.kind {
             ExprKind::Literal(lit) => (
                 match lit {
-                    Literal::Int(_) => Ty::Int,
+                    Literal::Int(_) | Literal::UInt(_) => Ty::Int,
                     Literal::Float(_) => Ty::Float,
                     Literal::Bool(_) => Ty::Bool,
                     Literal::Nil => Ty::Nil,
@@ -1003,6 +1062,22 @@ impl TypeChecker {
                             Ty::Any
                         }
                     }
+                    BinaryOp::IntDiv => {
+                        if !lt.is_numeric() || !rt.is_numeric() {
+                            self.error(
+                                "E0304",
+                                format!(
+                                    "operator `div` requires numeric operands, found `{}` and `{}`",
+                                    lt, rt
+                                ),
+                                expr.span,
+                                "expected numbers",
+                            );
+                            Ty::Any
+                        } else {
+                            Ty::Int
+                        }
+                    }
                     BinaryOp::Sub | BinaryOp::Mul | BinaryOp::Div | BinaryOp::Mod | BinaryOp::Pow => {
                         if !lt.is_numeric() || !rt.is_numeric() {
                             self.error(
@@ -1070,7 +1145,8 @@ impl TypeChecker {
                 }
             }
             ExprKind::Call { callee, args } => {
-                // Detect `a.alloc(...)` where `a` is an `Arena` -> tag returned value with `arena_depth`!
+                // Detect `a.alloc(...)` where `a` is an `Arena` -> tag returned value with `arena_depth`,
+                // and block arena values escaping into outer containers via `.push(...)` / `.insert(...)`.
                 if let ExprKind::Field { object, field } = &callee.kind {
                     let (obj_ty, obj_arena) = self.check_expr_with_arena(object);
                     if matches!(obj_ty, Ty::Arena) && field.name == "alloc" {
@@ -1078,6 +1154,30 @@ impl TypeChecker {
                             self.check_expr(&a.value);
                         }
                         return (Ty::Any, obj_arena.or(Some(self.arena_depth)));
+                    }
+                    if matches!(
+                        field.name.as_str(),
+                        "push" | "insert" | "set" | "extend" | "append"
+                    ) {
+                        if let Some((root_name, root_depth)) = self.root_binding_scope_depth(object)
+                        {
+                            for a in args {
+                                let (_, arg_arena) = self.check_expr_with_arena(&a.value);
+                                if let Some(va) = arg_arena {
+                                    if root_depth < va {
+                                        self.error(
+                                            "E0311",
+                                            format!(
+                                                "arena-allocated value cannot escape into outer container `{}` via `.{}()`",
+                                                root_name, field.name
+                                            ),
+                                            a.span,
+                                            "allocated inside an inner `with arena` scope",
+                                        );
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -1315,26 +1415,36 @@ impl TypeChecker {
             }
             ExprKind::List(items) => {
                 let mut elem_ty = Ty::Any;
+                let mut max_arena = None;
                 for (i, it) in items.iter().enumerate() {
-                    let t = self.check_expr(it);
+                    let (t, a) = self.check_expr_with_arena(it);
+                    max_arena = Self::merge_arena_depth(max_arena, a);
                     if i == 0 {
                         elem_ty = t;
                     } else if elem_ty != t {
                         elem_ty = Ty::Any;
                     }
                 }
-                (Ty::List(Box::new(elem_ty)), None)
+                (Ty::List(Box::new(elem_ty)), max_arena)
             }
             ExprKind::Tuple(items) => {
-                let ts = items.iter().map(|it| self.check_expr(it)).collect();
-                (Ty::Tuple(ts), None)
+                let mut ts = Vec::with_capacity(items.len());
+                let mut max_arena = None;
+                for it in items {
+                    let (t, a) = self.check_expr_with_arena(it);
+                    max_arena = Self::merge_arena_depth(max_arena, a);
+                    ts.push(t);
+                }
+                (Ty::Tuple(ts), max_arena)
             }
             ExprKind::Map(entries) => {
+                let mut max_arena = None;
                 for (k, v) in entries {
-                    self.check_expr(k);
-                    self.check_expr(v);
+                    let (_, ka) = self.check_expr_with_arena(k);
+                    let (_, va) = self.check_expr_with_arena(v);
+                    max_arena = Self::merge_arena_depth(max_arena, Self::merge_arena_depth(ka, va));
                 }
-                (Ty::Map(Box::new(Ty::Any), Box::new(Ty::Any)), None)
+                (Ty::Map(Box::new(Ty::Any), Box::new(Ty::Any)), max_arena)
             }
             ExprKind::Lambda { params, body } => {
                 self.shared_bindings += 1;

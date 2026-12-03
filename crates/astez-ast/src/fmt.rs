@@ -142,6 +142,7 @@ impl Formatter {
     fn fmt_lit(lit: &Literal) -> String {
         match lit {
             Literal::Int(v) => v.to_string(),
+            Literal::UInt(v) => v.to_string(),
             Literal::Float(v) => {
                 if v.fract() == 0.0 {
                     format!("{:.1}", v)

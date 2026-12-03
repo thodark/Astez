@@ -2,9 +2,10 @@ use std::env;
 use std::fs;
 use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
-use std::process::ExitCode;
+use std::process::{Command, ExitCode};
+use std::sync::atomic::{AtomicU64, Ordering};
 
-use astez_ast::{format_program, format_source};
+use astez_ast::{format_program, format_source, CallArg, Expr, ExprKind, Ident, Literal, Program, Stmt, StmtKind};
 use astez_bytecode::{compile_program, disassemble_module};
 use astez_codegen::{build_native, default_output_path, emit_c, BuildOptions};
 use astez_diagnostics::{render_all, SourceMap};
@@ -27,15 +28,25 @@ fn main() -> ExitCode {
     let mut is_lib = false;
     let mut fmt_check = false;
     let mut fmt_stdout = false;
+    let mut test_backend = TestBackend::Vm;
     let mut output_override: Option<PathBuf> = None;
     let mut link_libs: Vec<String> = Vec::new();
     let mut lib_dirs: Vec<PathBuf> = Vec::new();
     let mut cc_override: Option<String> = None;
     let mut args = Vec::new();
+    let mut passthrough = false;
 
     let mut i = 0;
     while i < raw_args.len() {
+        if passthrough {
+            args.push(raw_args[i].clone());
+            i += 1;
+            continue;
+        }
         match raw_args[i].as_str() {
+            "--" => {
+                passthrough = true;
+            }
             "--no-color" => no_color = true,
             "--strict" => strict = true,
             "--perf" => perf_audit = true,
@@ -45,6 +56,8 @@ fn main() -> ExitCode {
             "--lib" => is_lib = true,
             "--check" => fmt_check = true,
             "--stdout" => fmt_stdout = true,
+            "--aot" => test_backend = TestBackend::Aot,
+            "--both" => test_backend = TestBackend::Both,
             "-l" | "--link" => {
                 if let Some(val) = raw_args.get(i + 1) {
                     link_libs.push(val.clone());
@@ -81,7 +94,12 @@ fn main() -> ExitCode {
                     return ExitCode::FAILURE;
                 }
             }
-            _ => args.push(raw_args[i].clone()),
+            _ => {
+                args.push(raw_args[i].clone());
+                if args.first().map(|s| s.as_str()) == Some("run") && args.len() >= 2 {
+                    passthrough = true;
+                }
+            }
         }
         i += 1;
     }
@@ -131,7 +149,7 @@ fn main() -> ExitCode {
             };
             cmd_fmt(path, fmt_check, fmt_stdout, use_color)
         }
-        "test" => cmd_test(args.get(1).map(|s| s.as_str()), use_color),
+        "test" => cmd_test(args.get(1).map(|s| s.as_str()), test_backend, use_color),
         "lex" => {
             let Some(path) = args.get(1) else {
                 eprintln!("error: missing input file\nusage: vyloz lex <file.az>");
@@ -229,7 +247,7 @@ USAGE:
 COMMANDS:
     run    [file.az]          Run on the Astez Register VM (uses az.toml entry if omitted)
     build  [file.az]          AOT-compile to a standalone native executable (.exe)
-    test   [file.az | dir]    Discover and run all `test_*` functions
+    test   [file.az | dir]    Discover and run all `test_*` functions (supports `--aot`, `--both`)
     fmt    <file.az>          Format an Astez source file canonically
     new    [--lib] <name>     Create a new Astez app or reusable library project
     repl                      Start the interactive Astez REPL
@@ -253,6 +271,7 @@ OPTIONS:
     --lib                     Scaffold a library (`src/mod.az`) in `vyloz new`
     --strict                  Warn on untyped function parameters/returns in `vyloz check`
     --perf                    Print native-specialization & ownership readiness report
+    --aot / --both            Run `vyloz test` on Native AOT or both VM + AOT with parity check
     --check / --stdout        Check formatting or print formatted code in `vyloz fmt`
     --no-color                Disable ANSI colors in diagnostics",
         version = VERSION
@@ -489,7 +508,16 @@ fn collect_test_az_recursive(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-fn cmd_test(target: Option<&str>, use_color: bool) -> ExitCode {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TestBackend {
+    Vm,
+    Aot,
+    Both,
+}
+
+static AOT_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn cmd_test(target: Option<&str>, backend: TestBackend, use_color: bool) -> ExitCode {
     let files = discover_test_files(target);
     if files.is_empty() {
         eprintln!("no test files found (name test files `*_test.az` or pass `<file.az>`)");
@@ -511,34 +539,63 @@ fn cmd_test(target: Option<&str>, use_color: bool) -> ExitCode {
             total_failed += 1;
             continue;
         }
-        let compiled = compile_program(&program);
-        if !compiled.diagnostics.is_empty() {
-            eprintln!("{}", render_all(&compiled.diagnostics, &sm, use_color));
-            total_failed += 1;
-            continue;
-        }
 
-        let mut vm = Vm::new();
-        if let Err(err) = vm.run_module(compiled.module) {
-            eprintln!("failed loading `{}`:\n{}", path_str, err);
-            total_failed += 1;
-            continue;
-        }
+        let mut vm_output: Option<Vec<String>> = None;
 
-        let tests = vm.list_test_functions();
-        println!("running {} test(s) in `{}`", tests.len(), path_str);
-        for (tname, func_val) in tests {
-            match vm.call_value(func_val, &[]) {
-                Ok(_) => {
-                    println!("  test {} ... ok", tname);
-                    total_passed += 1;
-                }
-                Err(err) => {
-                    println!("  test {} ... FAILED", tname);
-                    eprintln!("    {}", err.message);
-                    total_failed += 1;
+        if matches!(backend, TestBackend::Vm | TestBackend::Both) {
+            let compiled = compile_program(&program);
+            if !compiled.diagnostics.is_empty() {
+                eprintln!("{}", render_all(&compiled.diagnostics, &sm, use_color));
+                total_failed += 1;
+                continue;
+            }
+
+            let mut vm = Vm::new();
+            if matches!(backend, TestBackend::Both) {
+                vm.enable_output_capture();
+            }
+            if let Err(err) = vm.run_module(compiled.module) {
+                eprintln!("failed loading `{}`:\n{}", path_str, err);
+                total_failed += 1;
+                continue;
+            }
+
+            let mut tests = vm.list_test_functions();
+            tests.sort_by(|a, b| a.0.cmp(&b.0));
+            let label = if matches!(backend, TestBackend::Both) {
+                " [vm]"
+            } else {
+                ""
+            };
+            println!("running {} test(s){} in `{}`", tests.len(), label, path_str);
+            for (tname, func_val) in tests {
+                match vm.call_value(func_val, &[]) {
+                    Ok(_) => {
+                        println!("  test {} ... ok", tname);
+                        total_passed += 1;
+                    }
+                    Err(err) => {
+                        println!("  test {} ... FAILED", tname);
+                        eprintln!("    {}", err.message);
+                        total_failed += 1;
+                    }
                 }
             }
+            if matches!(backend, TestBackend::Both) {
+                vm_output = Some(vm.take_captured_output());
+            }
+        }
+
+        if matches!(backend, TestBackend::Aot | TestBackend::Both) {
+            let (aot_passed, aot_failed) = run_aot_tests_for_file(
+                &path_str,
+                &program,
+                &sm,
+                use_color,
+                vm_output.as_deref(),
+            );
+            total_passed += aot_passed;
+            total_failed += aot_failed;
         }
     }
 
@@ -552,6 +609,165 @@ fn cmd_test(target: Option<&str>, use_color: bool) -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+fn run_aot_tests_for_file(
+    path_str: &str,
+    program: &Program,
+    sm: &SourceMap,
+    use_color: bool,
+    expected_vm_output: Option<&[String]>,
+) -> (usize, usize) {
+    let mut test_names: Vec<String> = program
+        .items
+        .iter()
+        .filter_map(|stmt| match &stmt.kind {
+            StmtKind::FnDecl { name, params, .. }
+                if name.name.starts_with("test_") && params.iter().all(|p| p.default.is_some()) =>
+            {
+                Some(name.name.clone())
+            }
+            _ => None,
+        })
+        .collect();
+    test_names.sort();
+
+    let mut aot_prog = program.clone();
+    let span = program.span;
+    if !test_names.is_empty() && program.should_auto_call_main() {
+        aot_prog.items.push(Stmt {
+            kind: StmtKind::ExprStmt(Expr {
+                kind: ExprKind::Call {
+                    callee: Box::new(Expr {
+                        kind: ExprKind::Ident(Ident::new("main", span)),
+                        span,
+                    }),
+                    args: Vec::new(),
+                },
+                span,
+            }),
+            span,
+        });
+    }
+
+    let ok_prefix = "__AZ_TEST_OK__:";
+    for tname in &test_names {
+        aot_prog.items.push(Stmt {
+            kind: StmtKind::ExprStmt(Expr {
+                kind: ExprKind::Call {
+                    callee: Box::new(Expr {
+                        kind: ExprKind::Ident(Ident::new(tname, span)),
+                        span,
+                    }),
+                    args: Vec::new(),
+                },
+                span,
+            }),
+            span,
+        });
+        aot_prog.items.push(Stmt {
+            kind: StmtKind::ExprStmt(Expr {
+                kind: ExprKind::Call {
+                    callee: Box::new(Expr {
+                        kind: ExprKind::Ident(Ident::new("print", span)),
+                        span,
+                    }),
+                    args: vec![CallArg {
+                        name: None,
+                        value: Expr {
+                            kind: ExprKind::Literal(Literal::Str(format!("{}{}", ok_prefix, tname))),
+                            span,
+                        },
+                        span,
+                    }],
+                },
+                span,
+            }),
+            span,
+        });
+    }
+
+    let seq = AOT_TEST_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp_exe = std::env::temp_dir().join(format!(
+        "astez_test_aot_{}_{}{}",
+        std::process::id(),
+        seq,
+        std::env::consts::EXE_SUFFIX
+    ));
+
+    println!("running {} test(s) [aot] in `{}`", test_names.len(), path_str);
+
+    let build_res = match build_native(&aot_prog, &BuildOptions::new(temp_exe.clone())) {
+        Ok(res) => res,
+        Err(err) => {
+            eprintln!("  AOT compile error in `{}`: {}", path_str, err);
+            let _ = fs::remove_file(&temp_exe);
+            return (0, test_names.len().max(1));
+        }
+    };
+    if !build_res.diagnostics.is_empty() {
+        eprintln!("{}", render_all(&build_res.diagnostics, sm, use_color));
+        let _ = fs::remove_file(&temp_exe);
+        return (0, test_names.len().max(1));
+    }
+
+    let output = Command::new(&temp_exe).output();
+    let _ = fs::remove_file(&temp_exe);
+
+    let out = match output {
+        Ok(o) => o,
+        Err(err) => {
+            eprintln!("  AOT execution failed in `{}`: {}", path_str, err);
+            return (0, test_names.len().max(1));
+        }
+    };
+
+    let stdout_str = String::from_utf8_lossy(&out.stdout);
+    let mut completed = std::collections::HashSet::new();
+    let mut aot_user_lines = Vec::new();
+    for raw_line in stdout_str.lines() {
+        let line = raw_line.trim_end_matches('\r');
+        if let Some(rest) = line.strip_prefix(ok_prefix) {
+            completed.insert(rest.to_string());
+        } else {
+            aot_user_lines.push(line.to_string());
+        }
+    }
+
+    let mut passed = 0usize;
+    let mut failed = 0usize;
+    for tname in &test_names {
+        if completed.contains(tname) {
+            println!("  test {} ... ok", tname);
+            passed += 1;
+        } else {
+            println!("  test {} ... FAILED", tname);
+            failed += 1;
+        }
+    }
+
+    if !out.status.success() {
+        let stderr_str = String::from_utf8_lossy(&out.stderr);
+        if !stderr_str.trim().is_empty() {
+            eprintln!("    {}", stderr_str.trim());
+        }
+        if failed == 0 {
+            eprintln!("    AOT test runner exited with status {}", out.status);
+            failed += 1;
+        }
+    }
+
+    if let Some(vm_lines) = expected_vm_output {
+        if failed == 0 && aot_user_lines != vm_lines {
+            eprintln!(
+                "  parity FAILED in `{}`: VM and Native AOT produced different stdout!\n    VM:  {:?}\n    AOT: {:?}",
+                path_str, vm_lines, aot_user_lines
+            );
+            failed += 1;
+        }
+    }
+
+    (passed, failed)
 }
 
 fn load_linked(path: &str, use_color: bool) -> Result<(SourceMap, astez_ast::Program, usize), ExitCode> {
